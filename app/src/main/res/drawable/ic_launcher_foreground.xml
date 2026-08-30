@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Glowing Background Halo of the logo itself -->
+    <path
+        android:pathData="M34,54A20,20 0,1 1,74 54A20,20 0,1 1,34 54"
+        android:strokeWidth="12"
+        android:strokeColor="#1A22D3EE" />
+
+    <!-- Signal wave 1 (Ripples emanating from nose 72,40) -->
+    <path
+        android:pathData="M 72,31 A 9 9 0 0 1 81,40"
+        android:strokeColor="#93C5FD"
+        android:strokeWidth="1.8"
+        android:strokeAlpha="0.3"
+        android:strokeLineCap="round"/>
+
+    <!-- Signal wave 2 -->
+    <path
+        android:pathData="M 72,24 A 16 16 0 0 1 88,40"
+        android:strokeColor="#93C5FD"
+        android:strokeWidth="1.8"
+        android:strokeAlpha="0.6"
+        android:strokeLineCap="round"/>
+
+    <!-- Signal wave 3 -->
+    <path
+        android:pathData="M 72,17 A 23 23 0 0 1 95,40"
+        android:strokeColor="#93C5FD"
+        android:strokeWidth="1.8"
+        android:strokeAlpha="0.9"
+        android:strokeLineCap="round"/>
+
+    <!-- 1. Left Main Wing Fold (Primary gradient) -->
+    <path
+        android:pathData="M 72,40 L 32,67 L 55,57 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="32"
+                android:startY="67"
+                android:endX="72"
+                android:endY="40"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#0284C7" />
+                <item android:offset="1.0" android:color="#22D3EE" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 2. Right Wing Fold (Secondary gradient) -->
+    <path
+        android:pathData="M 72,40 L 55,57 L 62,81 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="55"
+                android:startY="57"
+                android:endX="72"
+                android:endY="40"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#818CF8" />
+                <item android:offset="1.0" android:color="#4F46E5" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 3. Central Fold highlight crease line -->
+    <path
+        android:pathData="M 55,57 L 72,40"
+        android:strokeColor="#90FFFFFF"
+        android:strokeWidth="0.8"
+        android:strokeLineCap="round" />
+
+    <!-- 4. Decorative communication dot on nose -->
+    <path
+        android:pathData="M70,40A2,2 0,1 1,74 40A2,2 0,1 1,70 40"
+        android:fillColor="#22D3EE" />
+
+</vector>

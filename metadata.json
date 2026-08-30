@@ -1,0 +1,6 @@
+{
+  "name": "AeroSIP Softphone",
+  "description": "A high-performance SIP softphone with a sleek modern design, featuring multi-account registration, stateful dialer simulation, advanced visual configurations, and direct call integration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
