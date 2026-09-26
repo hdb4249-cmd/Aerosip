@@ -11,9 +11,9 @@ object ProtocolEngineFactory {
         return when (protocolType) {
             "WSS (WebRTC/SIP-over-WS)" -> SipWssDriver()
             "SIP", "SIP (UDP/TCP)" -> {
-                when (transport) {
-                    "WSS", "TLS" -> SipWssDriver() // Reuse WSS driver for TLS/WSS
-                    else -> LinphoneProtocolDriver(context) // Standard SIP over UDP uses real Linphone driver
+                when (transport.uppercase()) {
+                    "WSS", "WS" -> SipWssDriver()
+                    else -> LinphoneProtocolDriver(context) // Standard SIP over UDP, TCP, and TLS uses Linphone driver
                 }
             }
             "IAX2" -> SimulatedIax2Driver()

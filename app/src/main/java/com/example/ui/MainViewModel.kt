@@ -75,6 +75,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var settingsCategory by mutableStateOf<String?>(null)
     var selectedAccountIdForEdit by mutableStateOf<Int?>(null)
     var searchQuery by mutableStateOf("")
+    var showIctPbxDialog by mutableStateOf(false)
+    var showPbxImportDialog by mutableStateOf(false)
 
     // --- Dialer State ---
     var dialInput by mutableStateOf("")
@@ -615,6 +617,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 selectedAccountIdForEdit = null
             }
         }
+    }
+
+    fun addSipAccount(account: SipAccount) {
+        viewModelScope.launch {
+            repository.insertAccount(account)
+        }
+    }
+
+    fun initiateSimulatedIncomingCall(callerNumber: String = "+1 (555) 234-5678", callerName: String = "Incoming VoIP Caller") {
+        val primaryAcc = accounts.value.firstOrNull { it.isPrimary } ?: SipAccount(name = "AeroSIP Default", username = "1001", password = "pass", domain = "pbx.local")
+        val fakeSession = object : com.example.voip.CallSession {
+            override val sessionId: String = "sim-incoming-${System.currentTimeMillis()}"
+            private val _state = kotlinx.coroutines.flow.MutableStateFlow(com.example.voip.CallState.RINGING)
+            override val state: kotlinx.coroutines.flow.StateFlow<com.example.voip.CallState> = _state
+
+            override suspend fun answer() {
+                _state.value = com.example.voip.CallState.CONNECTED
+            }
+
+            override suspend fun hangup() {
+                _state.value = com.example.voip.CallState.DISCONNECTED
+            }
+
+            override suspend fun sendDtmf(digit: String) {
+                com.example.voip.SipDiagnosticsLogger.logRawSip("INFO sip:server SIP/2.0\r\nSignal=$digit", com.example.voip.SipDirection.TX, "UDP")
+            }
+        }
+        handleIncomingCall(fakeSession, callerNumber, callerName, primaryAcc)
     }
 
     // Call Actions

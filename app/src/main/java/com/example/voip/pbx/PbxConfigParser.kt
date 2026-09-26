@@ -1,0 +1,281 @@
+package com.example.voip.pbx
+
+import com.example.data.SipAccount
+import java.io.BufferedReader
+import java.io.StringReader
+
+// Universal PBX Configuration Ingestor & Parser
+// Supports Asterisk (pjsip.conf, pjsip_wizard.conf), FreeSWITCH (Sofia XML), and FusionPBX (Domain XML)
+object PbxConfigParser {
+
+    data class ParsedPbxResult(
+        val pbxType: String,
+        val serverHost: String,
+        val accounts: List<SipAccount>,
+        val dialplanFeatures: List<String> = emptyList(),
+        val rawSectionsParsed: Int = 0,
+        val domainName: String = "default"
+    )
+
+    fun parseAsteriskPjsipConf(confContent: String, defaultHost: String = "asterisk.local"): ParsedPbxResult {
+        val reader = BufferedReader(StringReader(confContent))
+        var currentSection = ""
+        var currentSectionType = ""
+        
+        val endpoints = mutableMapOf<String, MutableMap<String, String>>()
+        val auths = mutableMapOf<String, MutableMap<String, String>>()
+        val aors = mutableMapOf<String, MutableMap<String, String>>()
+        val transports = mutableMapOf<String, MutableMap<String, String>>()
+
+        var line: String? = reader.readLine()
+        var sectionCount = 0
+
+        while (line != null) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith(";") || trimmed.isBlank()) {
+                line = reader.readLine()
+                continue
+            }
+
+            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+                currentSection = trimmed.substring(1, trimmed.length - 1).trim()
+                currentSectionType = "unknown"
+                sectionCount++
+            } else if (trimmed.contains("=")) {
+                val parts = trimmed.split("=", limit = 2)
+                val key = parts[0].trim().lowercase()
+                val value = parts[1].trim()
+
+                if (key == "type") {
+                    currentSectionType = value.lowercase()
+                }
+
+                when (currentSectionType) {
+                    "endpoint" -> {
+                        val map = endpoints.getOrPut(currentSection) { mutableMapOf() }
+                        map[key] = value
+                    }
+                    "auth" -> {
+                        val map = auths.getOrPut(currentSection) { mutableMapOf() }
+                        map[key] = value
+                    }
+                    "aor" -> {
+                        val map = aors.getOrPut(currentSection) { mutableMapOf() }
+                        map[key] = value
+                    }
+                    "transport" -> {
+                        val map = transports.getOrPut(currentSection) { mutableMapOf() }
+                        map[key] = value
+                    }
+                    else -> {
+                        if (currentSection.contains("auth") || key == "password" || key == "secret") {
+                            auths.getOrPut(currentSection) { mutableMapOf() }[key] = value
+                        } else {
+                            endpoints.getOrPut(currentSection) { mutableMapOf() }[key] = value
+                        }
+                    }
+                }
+            }
+            line = reader.readLine()
+        }
+
+        val accounts = mutableListOf<SipAccount>()
+        for ((endpointName, epProps) in endpoints) {
+            val authName = epProps["auth"] ?: endpointName
+            val authProps = auths[authName] ?: auths["auth_$endpointName"] ?: emptyMap()
+
+            val username = authProps["username"] ?: epProps["callerid"] ?: endpointName
+            val password = authProps["password"] ?: authProps["secret"] ?: "Pass$username!"
+            val transport = epProps["transport"]?.uppercase() ?: "UDP"
+            val port = if (transport.contains("TLS")) "5061" else if (transport.contains("WS")) "8089" else "5060"
+            val callerId = epProps["callerid"]?.replace("\"", "") ?: "Asterisk $endpointName"
+
+            accounts.add(
+                SipAccount(
+                    name = callerId,
+                    username = username,
+                    password = password,
+                    domain = defaultHost,
+                    port = port,
+                    transport = if (transport.contains("TLS")) "TLS" else if (transport.contains("TCP")) "TCP" else "UDP",
+                    displayName = callerId,
+                    status = "Ready to Register",
+                    isPrimary = accounts.size < 3,
+                    isActiveRegistration = accounts.isEmpty(),
+                    accountType = "SIP"
+                )
+            )
+        }
+
+        return ParsedPbxResult(
+            pbxType = "Asterisk PJSIP",
+            serverHost = defaultHost,
+            accounts = accounts,
+            dialplanFeatures = listOf("Echo Test (*43)", "Voicemail (*97)", "Conference (*80)", "Direct Inward Dialing"),
+            rawSectionsParsed = sectionCount
+        )
+    }
+
+    fun parseFreeSwitchDirectoryXml(xmlContent: String, defaultHost: String = "freeswitch.local"): ParsedPbxResult {
+        val accounts = mutableListOf<SipAccount>()
+        val userRegex = Regex("""<user\s+id="([^"]+)"(?:\s+cidr="([^"]*)")?>([\s\S]*?)<\/user>""")
+        val paramRegex = Regex("""<param\s+name="([^"]+)"\s+value="([^"]+)"\s*\/>""")
+        val variableRegex = Regex("""<variable\s+name="([^"]+)"\s+value="([^"]+)"\s*\/>""")
+
+        var count = 0
+        userRegex.findAll(xmlContent).forEach { match ->
+            val extId = match.groupValues[1]
+            val userBody = match.groupValues[3]
+
+            var password = "Pass$extId!"
+            var effectiveCallerId = "FreeSWITCH $extId"
+
+            paramRegex.findAll(userBody).forEach { pMatch ->
+                val pName = pMatch.groupValues[1]
+                val pVal = pMatch.groupValues[2]
+                if (pName == "password") password = pVal
+            }
+
+            variableRegex.findAll(userBody).forEach { vMatch ->
+                val vName = vMatch.groupValues[1]
+                val vVal = vMatch.groupValues[2]
+                if (vName == "effective_caller_id_name") effectiveCallerId = vVal
+            }
+
+            accounts.add(
+                SipAccount(
+                    name = effectiveCallerId,
+                    username = extId,
+                    password = password,
+                    domain = defaultHost,
+                    port = "5060",
+                    transport = "UDP",
+                    displayName = effectiveCallerId,
+                    status = "Ready to Register",
+                    isPrimary = accounts.size < 3,
+                    isActiveRegistration = accounts.isEmpty(),
+                    accountType = "SIP"
+                )
+            )
+            count++
+        }
+
+        return ParsedPbxResult(
+            pbxType = "FreeSWITCH Sofia",
+            serverHost = defaultHost,
+            accounts = accounts,
+            dialplanFeatures = listOf("Echo (*9196)", "Conference (3000)", "MOH (*9664)", "Call Center Queue (8000)"),
+            rawSectionsParsed = count
+        )
+    }
+
+    fun parseFusionPbxXml(xmlContent: String, defaultHost: String = "fusionpbx.cloud"): ParsedPbxResult {
+        val accounts = mutableListOf<SipAccount>()
+        var domainName = defaultHost
+
+        val domainRegex = Regex("""<domain\s+name="([^"]+)">""")
+        domainRegex.find(xmlContent)?.let {
+            domainName = it.groupValues[1]
+        }
+
+        val userRegex = Regex("""<user\s+id="([^"]+)"(?:\s+number-alias="([^"]*)")?>([\s\S]*?)<\/user>""")
+        val paramRegex = Regex("""<param\s+name="([^"]+)"\s+value="([^"]+)"\s*\/>""")
+        val variableRegex = Regex("""<variable\s+name="([^"]+)"\s+value="([^"]+)"\s*\/>""")
+
+        var count = 0
+        userRegex.findAll(xmlContent).forEach { match ->
+            val extId = match.groupValues[1]
+            val userBody = match.groupValues[3]
+
+            var password = "FusionPass$extId!"
+            var effectiveCallerId = "FusionPBX Ext $extId"
+
+            paramRegex.findAll(userBody).forEach { pMatch ->
+                val pName = pMatch.groupValues[1]
+                val pVal = pMatch.groupValues[2]
+                if (pName == "password") password = pVal
+            }
+
+            variableRegex.findAll(userBody).forEach { vMatch ->
+                val vName = vMatch.groupValues[1]
+                val vVal = vMatch.groupValues[2]
+                if (vName == "effective_caller_id_name") effectiveCallerId = vVal
+            }
+
+            accounts.add(
+                SipAccount(
+                    name = effectiveCallerId,
+                    username = extId,
+                    password = password,
+                    domain = domainName,
+                    port = "5060",
+                    transport = "TLS",
+                    displayName = "$effectiveCallerId ($domainName)",
+                    status = "Ready to Register",
+                    isPrimary = accounts.size < 3,
+                    isActiveRegistration = accounts.isEmpty(),
+                    accountType = "SIP"
+                )
+            )
+            count++
+        }
+
+        return ParsedPbxResult(
+            pbxType = "FusionPBX Multi-Tenant",
+            serverHost = domainName,
+            accounts = accounts,
+            dialplanFeatures = listOf("Ring Groups (*700)", "Call Park (*5900)", "IVR Menu (*500)", "Conference (*8000)"),
+            rawSectionsParsed = count,
+            domainName = domainName
+        )
+    }
+
+    fun getSampleAsteriskPjsipConfig(): String {
+        val sb = StringBuilder()
+        sb.append("; Asterisk 20+ PJSIP Configuration Template\n\n")
+        sb.append("[transport-udp]\ntype=transport\nprotocol=udp\nbind=0.0.0.0:5060\n\n")
+        sb.append("[transport-tls]\ntype=transport\nprotocol=tls\nbind=0.0.0.0:5061\n\n")
+        sb.append("[1001]\ntype=endpoint\ncontext=from-internal\ndisallow=all\nallow=opus,ulaw,alaw\nauth=auth_1001\naors=1001\ncallerid=\"CEO Office <1001>\"\ntransport=transport-udp\n\n")
+        sb.append("[auth_1001]\ntype=auth\nauth_type=userpass\nusername=1001\npassword=ExecutiveSecure1001!\n\n")
+        sb.append("[1001]\ntype=aor\nmax_contacts=5\n\n")
+        sb.append("[1002]\ntype=endpoint\ncontext=from-internal\ndisallow=all\nallow=opus,ulaw,alaw\nauth=auth_1002\naors=1002\ncallerid=\"Lead Engineer <1002>\"\ntransport=transport-tls\n\n")
+        sb.append("[auth_1002]\ntype=auth\nauth_type=userpass\nusername=1002\npassword=EngineerPass1002!\n\n")
+        sb.append("[1002]\ntype=aor\nmax_contacts=5\n\n")
+        sb.append("[2001]\ntype=endpoint\ncontext=call-center-queue\ndisallow=all\nallow=opus,ulaw\nauth=auth_2001\naors=2001\ncallerid=\"Queue Agent 01 <2001>\"\ntransport=transport-udp\n\n")
+        sb.append("[auth_2001]\ntype=auth\nauth_type=userpass\nusername=2001\npassword=Agent2001Secret!\n\n")
+        sb.append("[2001]\ntype=aor\nmax_contacts=2\n")
+        return sb.toString()
+    }
+
+    fun getSampleFreeSwitchXml(): String {
+        val sb = StringBuilder()
+        sb.append("<include>\n")
+        sb.append("  <user id=\"1000\">\n")
+        sb.append("    <params>\n      <param name=\"password\" value=\"FreeSwitchPass1000!\"/>\n    </params>\n")
+        sb.append("    <variables>\n      <variable name=\"effective_caller_id_name\" value=\"Support Lead 1000\"/>\n    </variables>\n")
+        sb.append("  </user>\n")
+        sb.append("  <user id=\"1001\">\n")
+        sb.append("    <params>\n      <param name=\"password\" value=\"FreeSwitchPass1001!\"/>\n    </params>\n")
+        sb.append("    <variables>\n      <variable name=\"effective_caller_id_name\" value=\"Operations Desk 1001\"/>\n    </variables>\n")
+        sb.append("  </user>\n")
+        sb.append("</include>")
+        return sb.toString()
+    }
+
+    fun getSampleFusionPbxXml(): String {
+        val sb = StringBuilder()
+        sb.append("<domain name=\"tenant1.fusionpbx.cloud\">\n")
+        sb.append("  <groups>\n    <group name=\"default\">\n      <users>\n")
+        sb.append("        <user id=\"100\">\n")
+        sb.append("          <params>\n            <param name=\"password\" value=\"Tenant1Pass100!\"/>\n          </params>\n")
+        sb.append("          <variables>\n            <variable name=\"effective_caller_id_name\" value=\"Tenant 1 Reception\"/>\n          </variables>\n")
+        sb.append("        </user>\n")
+        sb.append("        <user id=\"101\">\n")
+        sb.append("          <params>\n            <param name=\"password\" value=\"Tenant1Pass101!\"/>\n          </params>\n")
+        sb.append("          <variables>\n            <variable name=\"effective_caller_id_name\" value=\"Billing Representative\"/>\n          </variables>\n")
+        sb.append("        </user>\n")
+        sb.append("      </users>\n    </group>\n  </groups>\n")
+        sb.append("</domain>")
+        return sb.toString()
+    }
+}

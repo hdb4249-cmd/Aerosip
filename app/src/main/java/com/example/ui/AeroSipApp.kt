@@ -25,6 +25,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import android.webkit.WebView
 import android.annotation.SuppressLint
 import com.example.ui.screens.*
+import com.example.ui.dialogs.PbxImportDialog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -286,7 +287,38 @@ fun AeroSipApp(
                 "About" -> {
                     AboutScreen(viewModel)
                 }
+                "SipDiagnostics" -> {
+                    SipDiagnosticsScreen(
+                        viewModel = viewModel,
+                        onBack = { viewModel.currentScreen = "Main" }
+                    )
+                }
+                "TestConsole" -> {
+                    TestConsoleScreen(viewModel)
+                }
+                "AcdWallboard" -> {
+                    AcdQueueScreen(viewModel)
+                }
+                "RepoHub" -> {
+                    TelephonyRepoHubScreen(viewModel)
+                }
             }
+        }
+
+        // PBX Config File & Repository Import Dialog
+        if (viewModel.showPbxImportDialog) {
+            PbxImportDialog(
+                viewModel = viewModel,
+                onDismiss = { viewModel.showPbxImportDialog = false }
+            )
+        }
+
+        // ICTPBX Auto-Provisioning Dialog
+        if (viewModel.showIctPbxDialog) {
+            IctPbxProvisioningDialog(
+                viewModel = viewModel,
+                onDismiss = { viewModel.showIctPbxDialog = false }
+            )
         }
 
         // Retractable sliding input panel layout (stays global)
@@ -769,6 +801,7 @@ fun AdScriptLoaderWebView(adId: String, provider: String, onBlockDetected: () ->
     AndroidView(
         factory = { ctx ->
             WebView(ctx).apply {
+                setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 visibility = android.view.View.GONE

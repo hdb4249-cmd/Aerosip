@@ -24,6 +24,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.MainViewModel
+import com.example.voip.ai.SpeechAudioBridge
 
 @Composable
 fun CallOverlayScreen(
@@ -31,6 +32,8 @@ fun CallOverlayScreen(
     modifier: Modifier = Modifier
 ) {
     val call = viewModel.activeCall
+    val liveCaptions by SpeechAudioBridge.captions.collectAsState()
+    val isListeningAudio by SpeechAudioBridge.isListening.collectAsState()
     if (call.state == "Idle") return
 
     Box(
@@ -199,6 +202,42 @@ fun CallOverlayScreen(
                                     )
                                 }
                             }
+
+                            // Live AI Speech & IVR Transcription Bubble
+                            if (isListeningAudio || liveCaptions.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 110.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+                                ) {
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(12.dp))
+                                                Text("AI Voice Captions", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 10.sp))
+                                            }
+                                            Text("Live Stream", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, color = Color(0xFF10B981)))
+                                        }
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        liveCaptions.takeLast(2).forEach { cap ->
+                                            Text(
+                                                text = "${cap.speaker}: ${cap.text}",
+                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                                color = if (cap.speaker == "AI Assistant") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     "Ended" -> {
@@ -316,6 +355,20 @@ fun CallOverlayScreen(
                             inactiveIcon = Icons.Default.PhoneForwarded,
                             label = "Transfer",
                             onClick = { showTransferDialog = true }
+                        )
+
+                        CallControlToggle(
+                            isActive = isListeningAudio,
+                            activeIcon = Icons.Default.AutoAwesome,
+                            inactiveIcon = Icons.Default.AutoAwesome,
+                            label = "AI IVR",
+                            onClick = {
+                                if (isListeningAudio) {
+                                    SpeechAudioBridge.stopAudioStreamTapping()
+                                } else {
+                                    SpeechAudioBridge.startAudioStreamTapping(call.callerName, isIvrMode = true)
+                                }
+                            }
                         )
                     }
 

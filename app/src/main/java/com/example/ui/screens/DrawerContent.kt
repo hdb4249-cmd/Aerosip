@@ -129,6 +129,66 @@ fun DrawerContent(
             )
 
             DrawerMenuItem(
+                icon = Icons.Default.BugReport,
+                label = "SIP Packet Inspector",
+                badgeText = "Live",
+                onClick = {
+                    viewModel.currentScreen = "SipDiagnostics"
+                    onCloseDrawer()
+                }
+            )
+
+            DrawerMenuItem(
+                icon = Icons.Default.Science,
+                label = "VoIP Test Automation Suite",
+                badgeText = "Auto",
+                onClick = {
+                    viewModel.currentScreen = "TestConsole"
+                    onCloseDrawer()
+                }
+            )
+
+            DrawerMenuItem(
+                icon = Icons.Default.Hub,
+                label = "Telephony Repositories Hub",
+                badgeText = "4 Modules",
+                onClick = {
+                    viewModel.currentScreen = "RepoHub"
+                    onCloseDrawer()
+                }
+            )
+
+            DrawerMenuItem(
+                icon = Icons.Default.HeadsetMic,
+                label = "Call Center ACD & Wallboard",
+                badgeText = "Live",
+                onClick = {
+                    viewModel.currentScreen = "AcdWallboard"
+                    onCloseDrawer()
+                }
+            )
+
+            DrawerMenuItem(
+                icon = Icons.Default.CloudSync,
+                label = "Ingest PBX Config Repo",
+                badgeText = "PJSIP",
+                onClick = {
+                    viewModel.showPbxImportDialog = true
+                    onCloseDrawer()
+                }
+            )
+
+            DrawerMenuItem(
+                icon = Icons.Default.CloudDownload,
+                label = "ICTPBX Auto-Provision",
+                badgeText = "MCP",
+                onClick = {
+                    viewModel.showIctPbxDialog = true
+                    onCloseDrawer()
+                }
+            )
+
+            DrawerMenuItem(
                 icon = Icons.Default.Star,
                 label = "Premium evaluation",
                 badgeText = if (viewModel.isEvaluationActive) "Active" else "Watch Ad",
