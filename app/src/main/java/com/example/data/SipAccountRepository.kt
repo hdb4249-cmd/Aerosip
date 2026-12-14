@@ -4,11 +4,17 @@ import android.content.Context
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
-class SipAccountRepository(private val appDao: AppDao) {
+class SipAccountRepository(
+    private val appDao: AppDao,
+    private val callLogDao: CallLogDao? = null
+) {
 
     val allAccounts: Flow<List<SipAccount>> = appDao.getAllAccountsFlow()
     val allContacts: Flow<List<Contact>> = appDao.getAllContactsFlow()
-    val allCallLogs: Flow<List<CallLog>> = appDao.getAllCallLogsFlow()
+    val allCallLogs: Flow<List<CallLog>> = callLogDao?.getAllCallLogs() ?: appDao.getAllCallLogsFlow()
+
+    fun getCallLogsByType(callType: String): Flow<List<CallLog>> =
+        callLogDao?.getCallLogsByType(callType) ?: appDao.getAllCallLogsFlow()
 
     suspend fun getAccountById(id: Int): SipAccount? = appDao.getAccountById(id)
 
@@ -28,16 +34,13 @@ class SipAccountRepository(private val appDao: AppDao) {
     suspend fun deleteContactById(id: Int) = appDao.deleteContactById(id)
 
     // --- Call Log operations ---
-    suspend fun insertCallLog(log: CallLog): Long = appDao.insertCallLog(log)
-    suspend fun clearCallLogs() = appDao.clearCallLogs()
+    suspend fun insertCallLog(log: CallLog): Long =
+        callLogDao?.insertCallLog(log) ?: appDao.insertCallLog(log)
 
-    // Prepopulate DB if completely empty to give user a rich initial experience
-    suspend fun prepopulateIfEmpty() {
-        // Collect accounts to check if empty
-        // We'll run a quick block
+    suspend fun deleteCallLogById(id: Int) {
+        callLogDao?.deleteCallLogById(id)
     }
 
-    suspend fun prepopulateDefaultData() {
-        // We will do this inside the ViewModel or application startup safely
-    }
+    suspend fun clearCallLogs() =
+        callLogDao?.clearAllCallLogs() ?: appDao.clearCallLogs()
 }

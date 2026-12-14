@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PhoneCallback
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,10 +19,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.activity.compose.BackHandler
 import com.example.ui.MainViewModel
 import com.example.voip.acd.*
 
@@ -31,6 +34,10 @@ fun AcdQueueScreen(
     viewModel: MainViewModel,
     modifier: Modifier = Modifier
 ) {
+    BackHandler {
+        viewModel.navigateBack()
+    }
+
     val agent by AcdQueueManager.agent.collectAsState()
     val queues by AcdQueueManager.queues.collectAsState()
     val waitingCallers by AcdQueueManager.waitingCallers.collectAsState()
@@ -43,17 +50,24 @@ fun AcdQueueScreen(
                 title = {
                     Column {
                         Text(
-                            text = "Call Center ACD & Wallboard",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            text = "Queue & Agent Wallboard",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Asterisk & FreeSWITCH Queue Dispatcher",
-                            style = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            text = "Queue & Agent Dispatcher",
+                            style = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = { viewModel.currentScreen = "Dashboard" }) {
+                    IconButton(
+                        onClick = { viewModel.navigateBack() },
+                        modifier = Modifier.size(48.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back"
@@ -79,10 +93,10 @@ fun AcdQueueScreen(
                                     .background(Color(0xFF10B981))
                             )
                             Text(
-                                text = "AMI Live",
+                                text = "Live Sync",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF047857)
+                                    color = Color(0xFF10B981)
                                 )
                             )
                         }
@@ -177,37 +191,55 @@ fun AcdQueueScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            val isAvail = agent.status == AgentStatus.AVAILABLE
                             Button(
                                 onClick = { AcdQueueManager.setAgentStatus(AgentStatus.AVAILABLE) },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("agent_available_button"),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (agent.status == AgentStatus.AVAILABLE) Color(0xFF10B981) else MaterialTheme.colorScheme.surfaceVariant
+                                    containerColor = if (isAvail) Color(0xFF10B981) else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = if (isAvail) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                                 ),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
-                                Text("Available", fontSize = 12.sp, maxLines = 1)
+                                Text("Available", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
 
+                            val isPaused = agent.status == AgentStatus.PAUSED
                             Button(
                                 onClick = { showPauseDialog = true },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("agent_pause_button"),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (agent.status == AgentStatus.PAUSED) Color(0xFFF59E0B) else MaterialTheme.colorScheme.surfaceVariant
+                                    containerColor = if (isPaused) Color(0xFFF59E0B) else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = if (isPaused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                                 ),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
-                                Text("Pause...", fontSize = 12.sp, maxLines = 1)
+                                Text("Pause", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
 
+                            val isWrapUp = agent.status == AgentStatus.WRAP_UP
                             Button(
                                 onClick = { AcdQueueManager.finishWrapUp() },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("agent_ready_button"),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (agent.status == AgentStatus.WRAP_UP) Color(0xFF8B5CF6) else MaterialTheme.colorScheme.surfaceVariant
+                                    containerColor = if (isWrapUp) Color(0xFF8B5CF6) else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = if (isWrapUp) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                                 ),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
-                                Text("Ready", fontSize = 12.sp, maxLines = 1)
+                                Text("Ready", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -242,7 +274,7 @@ fun AcdQueueScreen(
                         title = "Calls Handled",
                         value = "${agent.callsHandledToday}",
                         subtitle = "Avg: 3m 05s",
-                        icon = Icons.Default.PhoneCallback,
+                        icon = Icons.AutoMirrored.Filled.PhoneCallback,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
@@ -312,9 +344,28 @@ fun AcdQueueScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Callers Waiting in Queue (${waitingCallers.size})",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        text = "Queue (${waitingCallers.size})",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
+                    FilledTonalButton(
+                        onClick = { AcdQueueManager.simulateIncomingQueueCaller() },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Test Inbound",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
@@ -323,7 +374,7 @@ fun AcdQueueScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (caller.priority >= 3) Color(0xFFFFFBEB) else MaterialTheme.colorScheme.surface
+                        containerColor = if (caller.priority >= 3) Color(0xFFF59E0B).copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface
                     ),
                     border = BorderStroke(
                         1.dp,
@@ -384,18 +435,23 @@ fun AcdQueueScreen(
                             onClick = {
                                 val answered = AcdQueueManager.answerNextQueueCaller(caller.id)
                                 if (answered != null) {
-                                    viewModel.initiateSimulatedIncomingCall(
+                                    viewModel.initiateIncomingQueueCall(
                                         callerNumber = answered.callerNumber,
                                         callerName = answered.callerName
                                     )
                                 }
                             },
-                            shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF10B981),
+                                contentColor = Color.White
+                            )
                         ) {
                             Icon(Icons.Default.Phone, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Answer", fontSize = 12.sp)
+                            Text("Answer", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
                 }

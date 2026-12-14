@@ -125,4 +125,23 @@ object AcdQueueManager {
     fun finishWrapUp() {
         _agent.value = _agent.value.copy(status = AgentStatus.AVAILABLE)
     }
+
+    fun simulateIncomingQueueCaller(
+        name: String = "Enterprise Global Corp",
+        number: String = "+1 (555) 432-8765",
+        queue: String = "VIP Priority Sales",
+        priority: Int = 3
+    ) {
+        val newCaller = AcdCaller(
+            id = "C-${(100..999).random()}",
+            callerNumber = number,
+            callerName = name,
+            queueName = queue,
+            waitTimeSeconds = (2..15).random(),
+            priority = priority
+        )
+        val current = _waitingCallers.value.toMutableList()
+        current.add(0, newCaller)
+        _waitingCallers.value = current
+    }
 }

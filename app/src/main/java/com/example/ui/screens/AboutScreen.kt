@@ -1,14 +1,17 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -16,8 +19,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.MainViewModel
@@ -27,6 +32,10 @@ fun AboutScreen(
     viewModel: MainViewModel,
     modifier: Modifier = Modifier
 ) {
+    BackHandler {
+        viewModel.navigateBack()
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -54,11 +63,12 @@ fun AboutScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
-                onClick = { viewModel.currentScreen = "Main" },
+                onClick = { viewModel.navigateBack() },
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+                    .testTag("about_back_home_button")
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -68,17 +78,21 @@ fun AboutScreen(
             }
             Spacer(modifier = Modifier.width(14.dp))
             Text(
-                text = "About AeroSIP Companion",
+                text = "About AeroSIP Softphone",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(24.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(24.dp)
+                .navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -92,14 +106,14 @@ fun AboutScreen(
             Spacer(modifier = Modifier.height(20.dp))
 
             Text(
-                text = "AeroSIP Softphone Companion",
+                text = "AeroSIP Softphone",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.ExtraBold,
                 textAlign = TextAlign.Center
             )
 
             Text(
-                text = "Version 1.0.4 (Professional Lab Demo)",
+                text = "Version ${com.example.BuildConfig.VERSION_NAME} (Production Release)",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -115,34 +129,39 @@ fun AboutScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(imageVector = Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF4CAF50))
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text("Active SQLite Databases (Room)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("Encrypted On-Device Storage", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                     Text(
-                        text = "Your configuration profiles, speed-dial favorites, and call history are securely stored locally inside an offline-first SQLite database.",
+                        text = "Your SIP configuration profiles, speed-dial favorites, call history, and recordings are stored securely on your device.",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             Text(
-                text = "Developed specifically for QA evaluations and PBX connectivity testing. Supports Asterisk, FreePBX, and custom VoIP trunks.",
+                text = "Enterprise SIP, TLS, and WebSocket softphone client built for standard VoIP servers and cloud PBX deployments.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
 
-            Spacer(modifier = Modifier.height(36.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
-            Button(
-                onClick = { viewModel.currentScreen = "Main" },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                modifier = Modifier.fillMaxWidth(0.6f)
+            OutlinedButton(
+                onClick = { viewModel.showPrivacyDialog = true },
+                modifier = Modifier
+                    .fillMaxWidth(0.75f)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("about_privacy_button"),
+                shape = RoundedCornerShape(12.dp)
             ) {
-                Text("BACK TO HOME")
+                Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Privacy Policy & Terms", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

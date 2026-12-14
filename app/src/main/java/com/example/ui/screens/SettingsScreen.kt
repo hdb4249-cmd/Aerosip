@@ -1,7 +1,19 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Intent
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.*
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,10 +21,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,158 +36,163 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.SipAccount
 import com.example.ui.MainViewModel
+import com.example.voip.CallAlertManager
+import com.example.voip.DialplanEngine
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(
     viewModel: MainViewModel,
     modifier: Modifier = Modifier
 ) {
-    // Keep state of which sub-category is actively clicked, keyed on ViewModel setting deep links
-    var selectedCategory by remember(viewModel.settingsCategory) { mutableStateOf(viewModel.settingsCategory) }
+    val selectedCategory = viewModel.settingsCategory
 
     if (selectedCategory != null) {
         BackHandler {
-            selectedCategory = null
             viewModel.settingsCategory = null
         }
     }
+
+    val isStandalone = viewModel.currentScreen == "Settings"
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .then(if (isStandalone) Modifier.navigationBarsPadding().imePadding() else Modifier)
     ) {
-        // Render sub-header ONLY when inside a child subcategory
-        if (selectedCategory != null) {
+        if (isStandalone || selectedCategory != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f))
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f))
+                    .then(if (isStandalone) Modifier.statusBarsPadding() else Modifier)
                     .border(
                         width = 1.dp,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                     )
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
-                    onClick = { 
-                        selectedCategory = null
-                        viewModel.settingsCategory = null
+                    onClick = {
+                        if (selectedCategory != null) {
+                            viewModel.settingsCategory = null
+                        } else {
+                            viewModel.navigateBack()
+                        }
                     },
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+                        .testTag("settings_back_button")
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back to categories",
+                        contentDescription = if (selectedCategory != null) "Back to categories" else "Back",
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.width(14.dp))
+                Spacer(modifier = Modifier.width(12.dp))
 
                 Text(
-                    text = selectedCategory ?: "",
+                    text = selectedCategory ?: "Settings & Accounts",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
-        // Display lists based on category state
         AnimatedContent(
             targetState = selectedCategory,
             transitionSpec = {
                 slideInHorizontally { if (it > 0) it else -it } + fadeIn() togetherWith
-                slideOutHorizontally { if (it > 0) -it else it } + fadeOut()
+                    slideOutHorizontally { if (it > 0) -it else it } + fadeOut()
             },
             label = "SettingsAnim"
         ) { targetCat ->
             when (targetCat) {
                 null -> {
-                    // Render Category Rows (direct replica from first screenshot)
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(top = 8.dp)
                     ) {
                         item {
-                            SettingsCategoryItem(Icons.Default.AccountCircle, "Accounts", "Manage primary or secondary professional SIP nodes") {
-                                selectedCategory = "Accounts"
+                            SettingsCategoryItem(Icons.Default.AccountCircle, "Devices & Lines", "Manage registered SIP / WSS accounts & active outbound line") {
+                                viewModel.settingsCategory = "Accounts"
                             }
-                            SettingsCategoryItem(Icons.Default.Phone, "Audio", "Echo filters, codecs audio gain and latency options") {
-                                selectedCategory = "Audio"
+                            SettingsCategoryItem(Icons.Default.NotificationsActive, "Ringtones & Alerts", "System default or personal ringtone & notification mode") {
+                                viewModel.settingsCategory = "Ringtones"
                             }
-                            SettingsCategoryItem(Icons.Default.PlayArrow, "Video", "Configure resolution, camera facing angles and frame levels") {
-                                selectedCategory = "Video"
+                            SettingsCategoryItem(Icons.Default.Mic, "Call Recordings & Purge", "Recording quality (8–48 kHz), auto-record & 30-day auto-purge") {
+                                viewModel.settingsCategory = "Recordings"
                             }
-                            SettingsCategoryItem(Icons.Default.Refresh, "Connectivity", "Configure TCP/UDP persistence timers & keep-alive options") {
-                                selectedCategory = "Connectivity"
+                            SettingsCategoryItem(Icons.Default.Phone, "Audio & Codecs", "Echo cancellation, codecs, and microphone gain") {
+                                viewModel.settingsCategory = "Audio"
                             }
-                            SettingsCategoryItem(Icons.Default.Edit, "Customize", "Toggle UI visual themes and primary accent shades") {
-                                selectedCategory = "Customize"
+                            SettingsCategoryItem(Icons.Default.Call, "Calls & Forwarding", "Auto-answer, call waiting, forwarding, and DTMF") {
+                                viewModel.settingsCategory = "Calls"
                             }
-                            SettingsCategoryItem(Icons.Default.Person, "Contacts", "Access profile directories and sync contacts logs") {
-                                selectedCategory = "Contacts"
+                            SettingsCategoryItem(Icons.Default.Dialpad, "Dialplan Rules", "Country code, outbound prefix, and number rewriting") {
+                                viewModel.settingsCategory = "Dialplan"
                             }
-                            SettingsCategoryItem(Icons.Default.Call, "Calls", "Auto answer rules, call waiting and DTMF delivery codes") {
-                                selectedCategory = "Calls"
+                            SettingsCategoryItem(Icons.Default.Refresh, "Connectivity & NAT", "STUN/NAT traversal, TLS certificates, and keep-alives") {
+                                viewModel.settingsCategory = "Connectivity"
                             }
-                            SettingsCategoryItem(Icons.Default.Settings, "Advanced", "Diagnostical outputs logs & custom SIP user agent headers") {
-                                selectedCategory = "Advanced"
+                            SettingsCategoryItem(Icons.Default.Bluetooth, "Bluetooth Audio", "Headset SCO/BLE call audio routing") {
+                                viewModel.settingsCategory = "Bluetooth"
                             }
-                            SettingsCategoryItem(Icons.Default.Share, "Bluetooth", "Headset audio routing parameters & automatic hooks") {
-                                selectedCategory = "Bluetooth"
+                            SettingsCategoryItem(Icons.Default.Person, "Contacts & Caller ID", "Directory matching and caller resolution") {
+                                viewModel.settingsCategory = "Contacts"
+                            }
+                            SettingsCategoryItem(Icons.Default.Videocam, "Voice & HD Video Call Settings", "Resolution, framerate & outbound HD video calling") {
+                                viewModel.settingsCategory = "Video"
+                            }
+                            SettingsCategoryItem(Icons.Default.Palette, "Theme & Appearance", "Light/dark theme mode and dynamic accents") {
+                                viewModel.settingsCategory = "Customize"
+                            }
+                            SettingsCategoryItem(Icons.Default.Settings, "Advanced & Diagnostics", "User-Agent header, SIP Packet Inspector & self-check") {
+                                viewModel.settingsCategory = "Advanced"
                             }
                         }
                     }
                 }
-                "Accounts" -> {
-                    AccountSettingsPanel(viewModel)
-                }
-                "Audio" -> {
-                    AudioSettingsPanel(viewModel)
-                }
-                "Video" -> {
-                    VideoSettingsPanel(viewModel)
-                }
-                "Connectivity" -> {
-                    ConnectivityPanel(viewModel)
-                }
-                "Customize" -> {
-                    CustomizePanel(viewModel)
-                }
-                "Contacts" -> {
-                    ContactsPanel(viewModel)
-                }
-                "Calls" -> {
-                    CallsSettingsPanel(viewModel)
-                }
-                "Advanced" -> {
-                    AdvancedPanel(viewModel)
-                }
-                "Bluetooth" -> {
-                    BluetoothPanel(viewModel)
-                }
+                "Accounts", "Devices & Lines" -> AccountSettingsPanel(viewModel)
+                "Ringtones", "Ringtones & Alerts" -> RingtonesSettingsPanel(viewModel)
+                "Recordings" -> CallRecordingsSettingsPanel(viewModel)
+                "Audio", "Audio & Codecs" -> AudioSettingsPanel(viewModel)
+                "Video" -> VideoSettingsPanel(viewModel)
+                "Connectivity" -> ConnectivityPanel(viewModel)
+                "Customize" -> CustomizePanel(viewModel)
+                "Contacts" -> ContactsPanel(viewModel)
+                "Calls" -> CallsSettingsPanel(viewModel)
+                "Dialplan" -> DialplanPanel(viewModel)
+                "Bluetooth" -> BluetoothPanel(viewModel)
+                "Advanced" -> AdvancedPanel(viewModel)
             }
         }
     }
 }
 
-// Subcomponent: Settings Category navigation item row
 @Composable
 fun SettingsCategoryItem(
     icon: ImageVector,
@@ -188,8 +208,7 @@ fun SettingsCategoryItem(
     ) {
         Column {
             Row(
-                modifier = Modifier
-                    .padding(horizontal = 18.dp, vertical = 20.dp),
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
@@ -214,38 +233,44 @@ fun SettingsCategoryItem(
                         text = title,
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp,
-                        color = MaterialTheme.colorScheme.onBackground
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
                 Icon(
-                    imageVector = Icons.Default.ArrowForward,
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                     modifier = Modifier.size(16.dp)
                 )
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.08f), modifier = Modifier.padding(start = 74.dp))
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.08f),
+                modifier = Modifier.padding(start = 74.dp)
+            )
         }
     }
 }
 
-// SUBPANELS: ACCOUNTS CONFIGURATION (THE CORE OF LESSON RULES)
 @Composable
 fun AccountSettingsPanel(viewModel: MainViewModel) {
-    val accountsList by viewModel.accounts.collectAsState()
+    val accountsList by viewModel.accounts.collectAsStateWithLifecycle()
     var isCreatingNew by remember { mutableStateOf(false) }
     var editingAccount by remember { mutableStateOf<SipAccount?>(null) }
 
-    // Group accounts
     val primaryAccounts = remember(accountsList) { accountsList.filter { it.isPrimary } }
-    val testingAccounts = remember(accountsList) { accountsList.filter { !it.isPrimary } }
+    val extendedAccounts = remember(accountsList) { accountsList.filter { !it.isPrimary } }
+    val activeOutbound = viewModel.getPreferredOutboundAccount()
 
     LazyColumn(
         modifier = Modifier
@@ -253,12 +278,15 @@ fun AccountSettingsPanel(viewModel: MainViewModel) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Top License/Ad Status Banner
         item {
             val isUnlockedStatus = viewModel.isEvaluationActive || viewModel.isPremiumActive
             Card(
                 colors = CardDefaults.cardColors(
-                    containerColor = if (isUnlockedStatus) Color(0xFFE8F5E9) else Color(0xFFFFF3E0)
+                    containerColor = if (isUnlockedStatus) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                    }
                 ),
                 shape = RoundedCornerShape(16.dp)
             ) {
@@ -269,15 +297,19 @@ fun AccountSettingsPanel(viewModel: MainViewModel) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (viewModel.isPremiumActive) "PRIMARY & TESTING FULL LOCK OPEN" else "PROFESSIONAL EVALUATION CHANNELS",
+                            text = when {
+                                viewModel.isPremiumActive -> "PRO LICENSE ACTIVE"
+                                viewModel.isEvaluationActive -> "45-MIN MULTI-LINE PASS ACTIVE"
+                                else -> "STANDARD MODE (3 PRIMARY LINES)"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = if (isUnlockedStatus) Color(0xFF388E3C) else Color(0xFFEF6C00)
+                            color = if (isUnlockedStatus) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary
                         )
                         Icon(
-                            imageVector = Icons.Default.Lock,
+                            imageVector = if (isUnlockedStatus) Icons.Default.LockOpen else Icons.Default.Lock,
                             contentDescription = null,
-                            tint = if (isUnlockedStatus) Color(0xFF388E3C) else Color(0xFFEF6C00),
+                            tint = if (isUnlockedStatus) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -286,40 +318,48 @@ fun AccountSettingsPanel(viewModel: MainViewModel) {
 
                     if (viewModel.isPremiumActive) {
                         Text(
-                            text = "Professional premium licenses are activated. All 10 registers can be operated simultaneously with no timers.",
+                            text = "Enterprise license active. All 10 SIP and WSS lines operate concurrently with no time limit.",
                             fontSize = 13.sp,
-                            color = Color.Black
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     } else if (viewModel.isEvaluationActive) {
                         val minutes = viewModel.evaluationTimeLeftSecs / 60
                         val seconds = viewModel.evaluationTimeLeftSecs % 60
-                        val tickerStr = String.format("%02d:%02d", minutes, seconds)
-                        
+                        val tickerStr = String.format(Locale.US, "%02d:%02d", minutes, seconds)
+
                         Text(
-                            text = "Rewarding active. You can register slots 4 to 10 for evaluation. Auto unregistered in $tickerStr.",
+                            text = "Extended lines 4–10 are active for this session. Remaining time: $tickerStr.",
                             fontSize = 13.sp,
-                            color = Color(0xFF2E7D32),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
                             fontWeight = FontWeight.Bold
                         )
                     } else {
                         Column {
                             Text(
-                                text = "Standard mode supports maximum 3 primary devices. Unlock 10 SIP/IAX/XMPP accounts simultaneously for evaluation purposes by watching a rewarded ad.",
+                                text = "Standard mode includes 3 concurrent primary SIP lines. Start a 45-minute pass or upgrade to Pro to enable lines 4–10.",
                                 fontSize = 12.sp,
-                                color = Color.DarkGray
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(modifier = Modifier.height(12.dp))
                             Button(
                                 onClick = { viewModel.showUnlockPromptDialog = true },
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("settings_unlock_lines_button")
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.PlayArrow, null)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("WATCH REWARDED AD (UNLOCK 45 MINS EVAL)", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
+                                Icon(Icons.Default.LockOpen, null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Start 45m Pass",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
@@ -327,10 +367,70 @@ fun AccountSettingsPanel(viewModel: MainViewModel) {
             }
         }
 
-        // Section: Primary accounts
+        item {
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Active Outbound Line",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = activeOutbound?.let { "${it.name} (${it.username}@${it.domain})" }
+                                    ?: "No device registered yet",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { viewModel.registerAllEligibleAccounts() },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("settings_register_all_button")
+                        ) {
+                            Text("Register All", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.unregisterAllAccounts() },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("settings_unregister_all_button")
+                        ) {
+                            Text("Go Offline", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             Text(
-                text = "Primary Accounts (${primaryAccounts.size}/3)",
+                text = "Primary Lines (${primaryAccounts.size}/3)",
                 fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary
@@ -341,42 +441,17 @@ fun AccountSettingsPanel(viewModel: MainViewModel) {
             SipAccountSettingsRow(acc = acc, viewModel = viewModel, onEditClick = { editingAccount = acc })
         }
 
-        // Section: Testing accounts
         item {
             val isUnlocked = viewModel.isEvaluationActive || viewModel.isPremiumActive
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Testing / Evaluation Accounts (${testingAccounts.size}/7)",
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (isUnlocked) MaterialTheme.colorScheme.onBackground else Color.Gray
-                )
-                if (!isUnlocked) {
-                    Button(
-                        onClick = { viewModel.showUnlockPromptDialog = true },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        ),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier.height(32.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Watch Video to Unlock (45 mins)", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
+            Text(
+                text = "Extended Lines (${extendedAccounts.size}/7)",
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (isUnlocked) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
 
-        items(testingAccounts) { acc ->
+        items(extendedAccounts) { acc ->
             val isUnlocked = viewModel.isEvaluationActive || viewModel.isPremiumActive
             SipAccountSettingsRow(
                 acc = acc,
@@ -386,25 +461,30 @@ fun AccountSettingsPanel(viewModel: MainViewModel) {
             )
         }
 
-        // Add account button
         item {
             OutlinedButton(
                 onClick = { isCreatingNew = true },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 10.dp),
-                shape = RoundedCornerShape(10.dp)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .padding(top = 6.dp)
+                    .testTag("settings_add_account_button"),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Add, null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("ADD ACCOUNT CONFIG (SIP/IAX/XMPP)", fontWeight = FontWeight.Bold)
-                }
+                Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Add Account",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
 
-    // Account Wizards overlay dialogs
     if (isCreatingNew) {
         AccountWizardDialog(
             accountToEdit = null,
@@ -438,156 +518,222 @@ fun SipAccountSettingsRow(
     onEditClick: () -> Unit
 ) {
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = isEvaluationLocked) {
-                viewModel.showUnlockPromptDialog = true
-            },
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         tonalElevation = 1.dp,
-        border = if (isEvaluationLocked) BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.12f)) else null
+        border = if (isEvaluationLocked) BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.15f)) else null
     ) {
-        Column {
-            Row(
-                modifier = Modifier.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (isEvaluationLocked) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.1f), shape = CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = "Locked Feature",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                } else {
-                    // Color status dot
-                    val statusColor = when (acc.status) {
-                        "Registered" -> Color(0xFF4CAF50)
-                        "Registering..." -> Color(0xFFFFB300)
-                        "Registration Failed" -> Color(0xFFF44336)
-                        else -> Color(0xFF9E9E9E)
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(statusColor)
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isEvaluationLocked) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .background(MaterialTheme.colorScheme.error.copy(alpha = 0.1f), shape = CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = "Locked Line",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
+            } else {
+                val statusColor = when (acc.status) {
+                    "Registered" -> Color(0xFF4CAF50)
+                    "Registering..." -> Color(0xFFFFB300)
+                    "Registration Failed" -> Color(0xFFF44336)
+                    else -> Color(0xFF9E9E9E)
+                }
 
-                Spacer(modifier = Modifier.width(14.dp))
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(statusColor)
+                )
+            }
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = if (isEvaluationLocked) "Locked Evaluation Slot" else acc.name,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            color = if (isEvaluationLocked) Color.Gray else MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        val badgeColor = when (acc.accountType) {
-                            "SIP" -> Color(0xFF2196F3)
-                            "IAX" -> Color(0xFFFF9800)
-                            else -> Color(0xFF4CAF50)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .background(badgeColor.copy(alpha = 0.15f), shape = RoundedCornerShape(4.dp))
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = acc.accountType,
-                                fontSize = 8.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = badgeColor
-                            )
-                        }
-                    }
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = if (isEvaluationLocked) "Unlock to configure ${acc.accountType} register" else "${acc.username}@${acc.domain}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontFamily = FontFamily.Monospace,
-                        maxLines = 1
+                        text = if (isEvaluationLocked) "Extended Line Slot" else acc.name,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                        color = if (isEvaluationLocked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
                     )
-                    if (!isEvaluationLocked) {
-                        if (acc.errorMessage.isNotEmpty() && acc.isActiveRegistration) {
-                            Text(
-                                text = "Error: " + acc.errorMessage,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        } else {
-                            Text(
-                                text = acc.status,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = when (acc.status) {
-                                    "Registered" -> Color(0xFF4CAF50)
-                                    "Registering..." -> Color(0xFFFFB300)
-                                    "Registration Failed" -> Color(0xFFF44336)
-                                    else -> Color(0xFF9E9E9E)
-                                }
-                            )
-                        }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    val badgeColor = when {
+                        acc.accountType.contains("TLS", true) -> Color(0xFF8B5CF6)
+                        acc.accountType.contains("WSS", true) || acc.accountType.contains("WebRTC", true) -> Color(0xFF06B6D4)
+                        acc.accountType.contains("IAX", true) -> Color(0xFFFF9800)
+                        acc.accountType.contains("XMPP", true) -> Color(0xFF4CAF50)
+                        else -> Color(0xFF2196F3)
+                    }
+                    val shortType = when {
+                        acc.accountType.contains("TLS", true) -> "TLS"
+                        acc.accountType.contains("WSS", true) || acc.accountType.contains("WebRTC", true) -> "WSS"
+                        acc.accountType.contains("IAX", true) -> "IAX2"
+                        acc.accountType.contains("XMPP", true) -> "XMPP"
+                        else -> "SIP"
+                    }
+                    Box(
+                        modifier = Modifier
+                            .background(badgeColor.copy(alpha = 0.15f), shape = RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = shortType,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = badgeColor,
+                            maxLines = 1
+                        )
                     }
                 }
-
-                if (isEvaluationLocked) {
-                    Button(
-                        onClick = { viewModel.showUnlockPromptDialog = true },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        ),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        modifier = Modifier.height(28.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(12.dp))
-                            Spacer(modifier = Modifier.width(2.dp))
-                            Text("Unlock", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                } else {
-                    // Switch registration register toggle
-                    Switch(
-                        checked = acc.isActiveRegistration,
-                        onCheckedChange = { toggleChecked ->
-                            viewModel.toggleAccountRegistration(acc.id, toggleChecked)
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = MaterialTheme.colorScheme.primary
+                Text(
+                    text = if (isEvaluationLocked) "Unlock extended access to configure" else "${acc.username}@${acc.domain}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!isEvaluationLocked) {
+                    if (acc.errorMessage.isNotEmpty() && acc.isActiveRegistration) {
+                        Text(
+                            text = "Error: ${acc.errorMessage}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
+                    } else {
+                        Text(
+                            text = acc.status,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = when (acc.status) {
+                                "Registered" -> Color(0xFF4CAF50)
+                                "Registering..." -> Color(0xFFFFB300)
+                                "Registration Failed" -> Color(0xFFF44336)
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
+            }
+
+            if (isEvaluationLocked) {
+                Button(
+                    onClick = { viewModel.showUnlockPromptDialog = true },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Icon(Icons.Default.LockOpen, null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Unlock", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            } else {
+                Switch(
+                    checked = acc.isActiveRegistration,
+                    onCheckedChange = { toggleChecked ->
+                        viewModel.toggleAccountRegistration(acc.id, toggleChecked)
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedTrackColor = MaterialTheme.colorScheme.primary
                     )
+                )
 
-                    Spacer(modifier = Modifier.width(6.dp))
+                val isPreferredOutbound = viewModel.defaultOutboundAccountId == acc.id
+                IconButton(
+                    onClick = { viewModel.setDefaultOutboundAccount(acc.id) },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("set_default_line_${acc.id}")
+                ) {
+                    Icon(
+                        imageVector = if (isPreferredOutbound) Icons.Default.RadioButtonChecked else Icons.Default.RadioButtonUnchecked,
+                        contentDescription = "Set default outbound line",
+                        tint = if (isPreferredOutbound) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
 
-                    // Edit account button
-                    IconButton(onClick = onEditClick) {
-                        Icon(Icons.Default.Edit, "Edit account", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                    }
+                IconButton(
+                    onClick = onEditClick,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "Edit account",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
 
-                    // Delete node trash icon
-                    IconButton(onClick = { viewModel.deleteAccount(acc.id) }) {
-                        Icon(Icons.Default.Delete, "Delete account", tint = Color.Gray.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
-                    }
+                var showDeleteConfirm by remember(acc.id) { mutableStateOf(false) }
+
+                IconButton(
+                    onClick = { showDeleteConfirm = true },
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = "Delete account",
+                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.75f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                if (showDeleteConfirm) {
+                    AlertDialog(
+                        onDismissRequest = { showDeleteConfirm = false },
+                        title = { Text("Remove SIP Line?", fontWeight = FontWeight.Bold) },
+                        text = {
+                            Text("Delete '${acc.name}' (${acc.username}@${acc.domain})? Any active registration for this line will be disconnected.")
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    showDeleteConfirm = false
+                                    viewModel.deleteAccount(acc.id)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Text("Remove", fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = { showDeleteConfirm = false },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Text("Cancel")
+                            }
+                        }
+                    )
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AccountWizardDialog(
     accountToEdit: SipAccount? = null,
@@ -610,42 +756,13 @@ fun AccountWizardDialog(
     var name by remember { mutableStateOf(accountToEdit?.name ?: "") }
     var username by remember { mutableStateOf(accountToEdit?.username ?: "") }
     var password by remember { mutableStateOf(accountToEdit?.password ?: "") }
+    var passwordVisible by remember { mutableStateOf(false) }
     var domain by remember { mutableStateOf(accountToEdit?.domain ?: "") }
     var port by remember { mutableStateOf(accountToEdit?.port ?: "5060") }
     var transport by remember { mutableStateOf(accountToEdit?.transport ?: "UDP") }
     var displayName by remember { mutableStateOf(accountToEdit?.displayName ?: "") }
 
-    // When accountType changes, set smart default port and transport
-    LaunchedEffect(accountType) {
-        if (accountToEdit == null) {
-            when (accountType) {
-                "SIP (UDP/TCP)" -> {
-                    port = "5060"
-                    transport = "UDP"
-                }
-                "SIP (TLS)" -> {
-                    port = "5061"
-                    transport = "TLS"
-                }
-                "WSS (WebRTC/SIP-over-WS)" -> {
-                    port = "443"
-                    transport = "WSS"
-                }
-                "IAX2" -> {
-                    port = "4569"
-                    transport = "UDP"
-                }
-                "XMPP" -> {
-                    port = "5222"
-                    transport = "TCP"
-                }
-                else -> {
-                    port = "5060"
-                    transport = "UDP"
-                }
-            }
-        }
-    }
+    val standardPorts = remember { setOf("", "5060", "5061", "443", "4569", "5222") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -655,89 +772,83 @@ fun AccountWizardDialog(
                     imageVector = Icons.Default.Settings,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(22.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (accountToEdit == null) "Account wizard" else "Edit Account Details",
+                    text = if (accountToEdit == null) "Add Line Profile" else "Edit Line Profile",
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.ExtraBold
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         },
         text = {
             LazyColumn(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Account Type selection
                 item {
                     Text(
-                        text = "Account type",
+                        text = "Protocol Type",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(6.dp))
-                    
-                    Row(
+
+                    val protocolOptions = listOf(
+                        "SIP (UDP/TCP)" to "SIP (UDP/TCP)",
+                        "SIP (TLS)" to "SIP (TLS)",
+                        "WSS (WebRTC/SIP-over-WS)" to "WSS (SIP-over-WS)"
+                    )
+
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf("SIP (UDP/TCP)", "SIP (TLS)", "WSS (WebRTC/SIP-over-WS)", "IAX2", "XMPP").forEach { type ->
-                            val isSelected = accountType == type
-                            val typeColor = when {
-                                type.contains("SIP") || type.contains("WSS") -> Color(0xFF2196F3)
-                                type == "IAX2" -> Color(0xFFFF9800)
-                                else -> Color(0xFF4CAF50)
-                            }
-                            Surface(
-                                onClick = { accountType = type },
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(
-                                    width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) typeColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
-                                ),
-                                color = if (isSelected) typeColor.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surface,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(56.dp)
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.fillMaxSize()
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                                        Text(
-                                            text = when {
-                                                type.contains("UDP/TCP") -> "SIP (UDP)"
-                                                type.contains("TLS") -> "SIP (TLS)"
-                                                type.contains("WSS") -> "WSS (WebRTC)"
-                                                else -> type
-                                            },
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp,
-                                            color = if (isSelected) typeColor else MaterialTheme.colorScheme.onSurface,
-                                            textAlign = TextAlign.Center
-                                        )
-                                        Text(
-                                            text = when {
-                                                type.contains("SIP") || type.contains("WSS") -> "Protocol"
-                                                type == "IAX2" -> "Trunk"
-                                                else -> "Chat Node"
-                                            },
-                                            fontSize = 9.sp,
-                                            color = if (isSelected) typeColor.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                        protocolOptions.forEach { (typeKey, shortLabel) ->
+                            val isSelected = accountType == typeKey
+                            FilterChip(
+                                selected = isSelected,
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                onClick = {
+                                    accountType = typeKey
+                                    when (typeKey) {
+                                        "SIP (TLS)" -> {
+                                            transport = "TLS"
+                                            if (port in standardPorts) port = "5061"
+                                        }
+                                        "WSS (WebRTC/SIP-over-WS)" -> {
+                                            transport = "WSS"
+                                            if (port in standardPorts) port = "443"
+                                        }
+                                        else -> {
+                                            if (transport !in listOf("UDP", "TCP")) transport = "UDP"
+                                            if (port in standardPorts) port = "5060"
+                                        }
                                     }
+                                },
+                                label = {
+                                    Text(
+                                        text = shortLabel,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                            }
+                            )
                         }
                     }
                 }
 
                 item {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.1f), modifier = Modifier.padding(vertical = 4.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
                 }
 
                 item {
@@ -745,7 +856,7 @@ fun AccountWizardDialog(
                         OutlinedTextField(
                             value = name,
                             onValueChange = { name = it },
-                            label = { Text("Account Identifier Name") },
+                            label = { Text("Line Label") },
                             placeholder = { Text("e.g. Office Line 1") },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
@@ -766,7 +877,19 @@ fun AccountWizardDialog(
                                 onValueChange = { password = it },
                                 label = { Text("Password") },
                                 modifier = Modifier.weight(1f),
-                                visualTransformation = PasswordVisualTransformation(),
+                                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { passwordVisible = !passwordVisible },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = if (passwordVisible) "Hide password" else "Show password",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                },
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp)
                             )
@@ -775,31 +898,48 @@ fun AccountWizardDialog(
                         OutlinedTextField(
                             value = domain,
                             onValueChange = { domain = it },
-                            label = { Text("Domain / Server IP") },
-                            placeholder = { Text("e.g. sip.myserver.com") },
+                            label = { Text("Domain / Server Host") },
+                            placeholder = { Text("e.g. sip.company.com") },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp)
                         )
 
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = port,
-                                onValueChange = { port = it },
-                                label = { Text("Port") },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true,
-                                shape = RoundedCornerShape(10.dp)
+                        OutlinedTextField(
+                            value = port,
+                            onValueChange = { port = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("Port") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp)
+                        )
+
+                        if (accountType == "SIP (UDP/TCP)") {
+                            Text(
+                                text = "Transport",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            OutlinedTextField(
-                                value = transport,
-                                onValueChange = { transport = it },
-                                label = { Text("Transport") },
-                                placeholder = { Text("UDP, TCP, TLS") },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true,
-                                shape = RoundedCornerShape(10.dp)
-                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf("UDP", "TCP").forEach { proto ->
+                                    FilterChip(
+                                        selected = transport.equals(proto, ignoreCase = true),
+                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                        onClick = {
+                                            transport = proto
+                                            if (port in standardPorts) {
+                                                port = "5060"
+                                            }
+                                        },
+                                        label = { Text(proto, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+                                    )
+                                }
+                            }
                         }
 
                         OutlinedTextField(
@@ -810,6 +950,14 @@ fun AccountWizardDialog(
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp)
                         )
+
+                        if (name.isBlank() || username.isBlank() || domain.isBlank()) {
+                            Text(
+                                text = "Line Label, Username, and Server Domain are required to save.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -825,7 +973,7 @@ fun AccountWizardDialog(
                             username,
                             password,
                             domain,
-                            port,
+                            port.ifBlank { "5060" },
                             transport,
                             displayName,
                             nextIsPrimary,
@@ -834,27 +982,32 @@ fun AccountWizardDialog(
                     }
                 },
                 enabled = name.isNotBlank() && username.isNotBlank() && domain.isNotBlank(),
-                shape = RoundedCornerShape(8.dp)
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("save_account_button")
             ) {
-                Text("NEXT ->", fontWeight = FontWeight.Bold)
+                Text("Save Line", fontWeight = FontWeight.Bold, maxLines = 1)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("CLOSE", fontWeight = FontWeight.SemiBold)
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+            ) {
+                Text("Cancel", fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
         },
         shape = RoundedCornerShape(20.dp)
     )
 }
 
-// REST OF THE SETTINGS PANELS (AUDIO, VIDEO, CONNECTIVITY, CUSTOMIZE, CONTACTS, CALLS, ADVANCED, BLUETOOTH)
-
 @Composable
 fun AudioSettingsPanel(viewModel: MainViewModel) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -867,13 +1020,13 @@ fun AudioSettingsPanel(viewModel: MainViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Echo Cancellation Hook (AEC)")
+                    Text("Echo Cancellation (AEC)", modifier = Modifier.weight(1f))
                     Switch(checked = viewModel.echoCancellation, onCheckedChange = { viewModel.echoCancellation = it })
                 }
-                
+
                 Spacer(modifier = Modifier.height(14.dp))
-                
-                Text("Microphone Software Audio Gain Boost")
+
+                Text("Microphone Software Gain")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Slider(
                         value = viewModel.audioGain,
@@ -882,12 +1035,12 @@ fun AudioSettingsPanel(viewModel: MainViewModel) {
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(modifier = Modifier.width(10.dp))
-                    Text(text = String.format("%.1fx", viewModel.audioGain), fontWeight = FontWeight.Bold)
+                    Text(text = String.format(Locale.US, "%.1fx", viewModel.audioGain), fontWeight = FontWeight.Bold)
                 }
             }
         }
 
-        Text("Registered SIP Codec priorities", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+        Text("SIP Audio Codec Priorities", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
 
         Surface(shape = RoundedCornerShape(12.dp), tonalElevation = 1.dp) {
             Column {
@@ -895,16 +1048,17 @@ fun AudioSettingsPanel(viewModel: MainViewModel) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
                             .clickable {
                                 val current = viewModel.selectedCodecs.toMutableList()
                                 current[idx] = codec.first to !codec.second
                                 viewModel.selectedCodecs = current
                             }
-                            .padding(14.dp),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(codec.first, fontWeight = FontWeight.SemiBold)
+                        Text(codec.first, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         Checkbox(
                             checked = codec.second,
                             onCheckedChange = {
@@ -920,15 +1074,17 @@ fun AudioSettingsPanel(viewModel: MainViewModel) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VideoSettingsPanel(viewModel: MainViewModel) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Video Channel Configurations", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+        Text("Video Channel Configuration", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
 
         Card {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -937,7 +1093,7 @@ fun VideoSettingsPanel(viewModel: MainViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Support Outbound Video calls")
+                    Text("Enable Outbound Video Calls", modifier = Modifier.weight(1f))
                     Switch(checked = viewModel.videoEnabled, onCheckedChange = { viewModel.videoEnabled = it })
                 }
 
@@ -945,18 +1101,20 @@ fun VideoSettingsPanel(viewModel: MainViewModel) {
 
                 Column {
                     Text("Outbound Capture Resolution", style = MaterialTheme.typography.labelSmall)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         listOf("1080p", "720p (HD)", "480p", "CIF").forEach { resVal ->
                             val isSelected = viewModel.resolution.contains(resVal)
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
-                                    .clickable { viewModel.resolution = resVal }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                Text(resVal, fontSize = 11.sp, color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { viewModel.resolution = resVal },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                label = { Text(resVal, fontSize = 12.sp, maxLines = 1) }
+                            )
                         }
                     }
                 }
@@ -964,19 +1122,41 @@ fun VideoSettingsPanel(viewModel: MainViewModel) {
                 HorizontalDivider()
 
                 Column {
-                    Text("Target Framerate", style = MaterialTheme.typography.labelSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Target Frame Rate", style = MaterialTheme.typography.labelSmall)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         listOf(15, 30, 60).forEach { fr ->
                             val isSelected = viewModel.framerate == fr
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
-                                    .clickable { viewModel.framerate = fr }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                Text("$fr FPS", fontSize = 11.sp, color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { viewModel.framerate = fr },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                label = { Text("$fr FPS", fontSize = 12.sp, maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+
+                Column {
+                    Text("Default Camera Facing", style = MaterialTheme.typography.labelSmall)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("Front", "Back").forEach { facing ->
+                            val isSelected = viewModel.cameraFacing.equals(facing, ignoreCase = true)
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { viewModel.cameraFacing = facing },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                label = { Text("$facing Camera", fontSize = 12.sp, maxLines = 1) }
+                            )
                         }
                     }
                 }
@@ -987,13 +1167,16 @@ fun VideoSettingsPanel(viewModel: MainViewModel) {
 
 @Composable
 fun ConnectivityPanel(viewModel: MainViewModel) {
+    var expiryText by remember(viewModel.refreshInterval) { mutableStateOf(viewModel.refreshInterval.toString()) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Connectivity & SIP Keep-Alives", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+        Text("Connectivity & NAT Traversal", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
 
         Card {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1002,7 +1185,7 @@ fun ConnectivityPanel(viewModel: MainViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("UDP Keep-Alives (SIP ping)")
+                    Text("UDP Keep-Alives (SIP ping)", modifier = Modifier.weight(1f))
                     Switch(checked = viewModel.keepAliveUDP, onCheckedChange = { viewModel.keepAliveUDP = it })
                 }
                 Row(
@@ -1010,7 +1193,7 @@ fun ConnectivityPanel(viewModel: MainViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("TCP Keep-Alives (Persistent session)")
+                    Text("TCP Keep-Alives (Persistent session)", modifier = Modifier.weight(1f))
                     Switch(checked = viewModel.keepAliveTCP, onCheckedChange = { viewModel.keepAliveTCP = it })
                 }
                 Row(
@@ -1018,9 +1201,43 @@ fun ConnectivityPanel(viewModel: MainViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Support STUN Server helper")
+                    Text("Enable STUN NAT Traversal", modifier = Modifier.weight(1f))
                     Switch(checked = viewModel.stunEnabled, onCheckedChange = { viewModel.stunEnabled = it })
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Verify TLS Server Certificates", modifier = Modifier.weight(1f))
+                    Switch(checked = viewModel.verifyTlsCertificates, onCheckedChange = { viewModel.verifyTlsCertificates = it })
+                }
+
+                HorizontalDivider()
+
+                OutlinedTextField(
+                    value = viewModel.stunServer,
+                    onValueChange = { viewModel.stunServer = it },
+                    label = { Text("STUN Server Host:Port") },
+                    placeholder = { Text("stun.l.google.com:19302") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                )
+
+                OutlinedTextField(
+                    value = expiryText,
+                    onValueChange = { raw ->
+                        val digits = raw.filter { it.isDigit() }
+                        expiryText = digits
+                        digits.toIntOrNull()?.coerceIn(30, 3600)?.let { viewModel.refreshInterval = it }
+                    },
+                    label = { Text("REGISTER Expiry (seconds)") },
+                    placeholder = { Text("300") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                )
             }
         }
     }
@@ -1031,6 +1248,7 @@ fun CustomizePanel(viewModel: MainViewModel) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -1041,10 +1259,7 @@ fun CustomizePanel(viewModel: MainViewModel) {
             color = MaterialTheme.colorScheme.onBackground
         )
 
-        // CARD 1: Theme Mode Selection
-        Card(
-            modifier = Modifier.fillMaxWidth()
-        ) {
+        Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
                     text = "THEME MODE PREFERENCE",
@@ -1053,20 +1268,21 @@ fun CustomizePanel(viewModel: MainViewModel) {
                     color = MaterialTheme.colorScheme.primary
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                
+
                 val modes = listOf(
                     "System" to "System Default (Auto)",
-                    "Light" to "Slate Light Mode (Calming)",
-                    "Dark" to "Neon Dark Mode (Futuristic Cyber Glow)"
+                    "Light" to "Slate Light Mode",
+                    "Dark" to "Neon Dark Mode"
                 )
-                
+
                 modes.forEach { (modeKey, modeDisplay) ->
                     val isSel = viewModel.darkThemePreference == modeKey
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
                             .clickable { viewModel.darkThemePreference = modeKey }
-                            .padding(vertical = 10.dp),
+                            .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         RadioButton(
@@ -1085,10 +1301,7 @@ fun CustomizePanel(viewModel: MainViewModel) {
             }
         }
 
-        // CARD 2: Accent Selection
-        Card(
-            modifier = Modifier.fillMaxWidth()
-        ) {
+        Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
                     text = "DYNAMIC COLOR ACCENT",
@@ -1097,20 +1310,21 @@ fun CustomizePanel(viewModel: MainViewModel) {
                     color = MaterialTheme.colorScheme.primary
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                
+
                 val accents = listOf(
                     "Cyber Neon" to "Cyber Neon (Cyan & Violet)",
-                    "Teal Breeze" to "Teal Breeze (Calming Ocean Shades)",
-                    "Indigo Night" to "Indigo Night (Midnight Violet & Rose)"
+                    "Teal Breeze" to "Teal Breeze (Ocean Shades)",
+                    "Indigo Night" to "Indigo Night (Midnight Violet)"
                 )
-                
+
                 accents.forEach { (accentKey, accentDisplay) ->
                     val isSel = viewModel.selectedThemeAccent == accentKey
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
                             .clickable { viewModel.selectedThemeAccent = accentKey }
-                            .padding(vertical = 10.dp),
+                            .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         RadioButton(
@@ -1133,14 +1347,14 @@ fun CustomizePanel(viewModel: MainViewModel) {
 
 @Composable
 fun ContactsPanel(viewModel: MainViewModel) {
-    var syncOn by remember { mutableStateOf(true) }
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Contacts Sync Profile", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+        Text("Contacts Directory Profile", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
 
         Card {
             Column(modifier = Modifier.padding(16.dp)) {
@@ -1149,19 +1363,31 @@ fun ContactsPanel(viewModel: MainViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Auto sync local phone numbers")
-                    Switch(checked = syncOn, onCheckedChange = { syncOn = it })
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Match Caller ID with Directory", fontWeight = FontWeight.Medium)
+                        Text(
+                            "Automatically resolve inbound SIP caller names against saved contacts.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = viewModel.contactsSyncEnabled,
+                        onCheckedChange = { viewModel.contactsSyncEnabled = it }
+                    )
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CallsSettingsPanel(viewModel: MainViewModel) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -1174,7 +1400,7 @@ fun CallsSettingsPanel(viewModel: MainViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Auto Answer Incoming Invites")
+                    Text("Auto Answer Incoming Invites", modifier = Modifier.weight(1f))
                     Switch(checked = viewModel.autoAnswer, onCheckedChange = { viewModel.autoAnswer = it })
                 }
 
@@ -1183,26 +1409,26 @@ fun CallsSettingsPanel(viewModel: MainViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Call Waiting Notification")
+                    Text("Call Waiting Notification", modifier = Modifier.weight(1f))
                     Switch(checked = viewModel.callWaiting, onCheckedChange = { viewModel.callWaiting = it })
                 }
 
                 HorizontalDivider()
 
                 Column {
-                    Text("DTMF Delivery Carrier Standard", style = MaterialTheme.typography.labelSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("DTMF Signaling Standard", style = MaterialTheme.typography.labelSmall)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         listOf("RFC2833", "SIP INFO", "Inband").forEach { dtStr ->
-                            val isSel = viewModel.dtmfType == dtStr
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
-                                    .clickable { viewModel.dtmfType = dtStr }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                Text(dtStr, fontSize = 11.sp, color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                            FilterChip(
+                                selected = viewModel.dtmfType == dtStr,
+                                onClick = { viewModel.dtmfType = dtStr },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                label = { Text(dtStr, fontSize = 12.sp, maxLines = 1) }
+                            )
                         }
                     }
                 }
@@ -1214,17 +1440,216 @@ fun CallsSettingsPanel(viewModel: MainViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Forward Calls Outbound")
-                    Switch(checked = viewModel.callForwardingEnabled, onCheckedChange = { viewModel.callForwardingEnabled = it })
+                    Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Forward Calls Outbound", modifier = Modifier.weight(1f, fill = false))
+                        if (!viewModel.isPremiumActive) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(4.dp)
+                            ) {
+                                Text(
+                                    "PRO",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Switch(
+                        checked = viewModel.callForwardingEnabled && viewModel.isPremiumActive,
+                        onCheckedChange = { viewModel.setCallForwardingEnabledSafely(it) }
+                    )
                 }
 
-                if (viewModel.callForwardingEnabled) {
+                if (viewModel.callForwardingEnabled && viewModel.isPremiumActive) {
                     OutlinedTextField(
                         value = viewModel.callForwardingNumber,
                         onValueChange = { viewModel.callForwardingNumber = it },
-                        label = { Text("Forwarding URI Target Number") },
+                        label = { Text("Forwarding Target Number or SIP URI") },
                         modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DialplanPanel(viewModel: MainViewModel) {
+    var sampleNumber by remember { mutableStateOf("(415) 555-0199") }
+    val previewUri = remember(
+        sampleNumber,
+        viewModel.dialplanCountryCode,
+        viewModel.dialplanOutboundPrefix,
+        viewModel.dialplanStripDigits,
+        viewModel.dialplanStripLeadingPlus,
+        viewModel.dialplanNormalizeFormatting
+    ) {
+        DialplanEngine.buildTargetUri(
+            rawInput = sampleNumber,
+            domain = "sip.company.com",
+            port = "5060",
+            transport = "UDP",
+            config = viewModel.getCurrentDialplanConfig()
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text("Dialplan & Number Rewriting", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+
+        Card {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = viewModel.dialplanCountryCode,
+                    onValueChange = { viewModel.dialplanCountryCode = it.trim() },
+                    label = { Text("Default Country Code (for 10-digit numbers)") },
+                    placeholder = { Text("+1") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                )
+
+                OutlinedTextField(
+                    value = viewModel.dialplanOutboundPrefix,
+                    onValueChange = { viewModel.dialplanOutboundPrefix = it.trim() },
+                    label = { Text("Outbound Trunk Prefix (Optional)") },
+                    placeholder = { Text("e.g. 9") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Strip Leading Digits", fontWeight = FontWeight.Medium)
+                        Text(
+                            "Removes leading digits before adding prefix",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { viewModel.dialplanStripDigits = (viewModel.dialplanStripDigits - 1).coerceAtLeast(0) },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.Default.Remove, contentDescription = "Decrease strip digits")
+                        }
+                        Text(
+                            text = viewModel.dialplanStripDigits.toString(),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+                        IconButton(
+                            onClick = { viewModel.dialplanStripDigits = (viewModel.dialplanStripDigits + 1).coerceAtMost(6) },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "Increase strip digits")
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Strip Leading '+' Sign", modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = viewModel.dialplanStripLeadingPlus,
+                        onCheckedChange = { viewModel.dialplanStripLeadingPlus = it }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Normalize Spaces, Dashes & Parentheses", modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = viewModel.dialplanNormalizeFormatting,
+                        onCheckedChange = { viewModel.dialplanNormalizeFormatting = it }
+                    )
+                }
+            }
+        }
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f))
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "LIVE DIALPLAN TESTER",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                OutlinedTextField(
+                    value = sampleNumber,
+                    onValueChange = { sampleNumber = it },
+                    label = { Text("Sample Dialed Input") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                )
+                Text(
+                    text = "Resulting URI: $previewUri",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun BluetoothPanel(viewModel: MainViewModel) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text("Bluetooth Audio Routing", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+
+        Card {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-Route Audio to Bluetooth Headset", fontWeight = FontWeight.Medium)
+                        Text(
+                            "Automatically switch active call audio to connected SCO/BLE headsets.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = viewModel.bluetoothAutoRoute,
+                        onCheckedChange = { viewModel.bluetoothAutoRoute = it }
                     )
                 }
             }
@@ -1234,44 +1659,14 @@ fun CallsSettingsPanel(viewModel: MainViewModel) {
 
 @Composable
 fun AdvancedPanel(viewModel: MainViewModel) {
-    var agentInput by remember { mutableStateOf("AeroSIP-Android-v1.0.4") }
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Advanced SIP Packet Header", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-
-        Card {
-            Column(modifier = Modifier.padding(16.dp)) {
-                OutlinedTextField(
-                    value = agentInput,
-                    onValueChange = { agentInput = it },
-                    label = { Text("Custom User Agent String") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "A professional user agent string ensures proper identification with proprietary Asterisk/FreePBX softswitches.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun BluetoothPanel(viewModel: MainViewModel) {
-    var btOn by remember { mutableStateOf(true) }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Text("Bluetooth Companion Settings", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+        Text("Advanced SIP Signaling", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
 
         Card {
             Column(modifier = Modifier.padding(16.dp)) {
@@ -1280,10 +1675,574 @@ fun BluetoothPanel(viewModel: MainViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Route Outgoing Audio to BT")
-                    Switch(checked = btOn, onCheckedChange = { btOn = it })
+                    Text(
+                        text = "Custom SIP User-Agent Header",
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    if (!viewModel.isPremiumActive) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(4.dp),
+                            modifier = Modifier.clickable { viewModel.navigateToScreen("PremiumCenter") }
+                        ) {
+                            Text(
+                                "PRO ONLY",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = viewModel.customUserAgent,
+                    onValueChange = {
+                        if (viewModel.isPremiumActive) viewModel.customUserAgent = it
+                    },
+                    enabled = viewModel.isPremiumActive,
+                    label = { Text("Custom User-Agent Header") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = if (viewModel.isPremiumActive) {
+                        "Identifies AeroSIP Softphone in SIP REGISTER and INVITE headers for enterprise PBX interoperability."
+                    } else {
+                        "Free plan uses standard User-Agent headers. Upgrade to Pro for custom PBX branding."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Card {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Diagnostics & Verification Tools", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                    if (!viewModel.isPremiumActive) {
+                        Text(
+                            text = "${viewModel.remainingFreeInspectorToday()}/${com.example.billing.FeatureTierCatalog.FREE_DAILY_INSPECTOR_LIMIT} left today",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = { viewModel.openSipDiagnosticsWithQuota() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("advanced_open_sip_inspector"),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Default.BugReport, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Open SIP Packet Inspector", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+
+                OutlinedButton(
+                    onClick = { viewModel.navigateToScreen("TestConsole") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("advanced_open_self_check"),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Default.Science, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Open Connection Self-Check", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun RingtonesSettingsPanel(viewModel: MainViewModel) {
+    val context = LocalContext.current
+
+    DisposableEffect(Unit) {
+        onDispose {
+            viewModel.stopRingtonePreview()
+        }
+    }
+
+    val systemDefaultTitle = remember(context) {
+        val defaultUri = RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_RINGTONE)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        CallAlertManager.getRingtoneDisplayTitle(context, defaultUri)
+    }
+
+    val ringtonePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val data = result.data
+            @Suppress("DEPRECATION")
+            val pickedUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+            } else {
+                data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            }
+
+            if (pickedUri == null || pickedUri == Uri.EMPTY) {
+                viewModel.callNotificationMode = "Silent"
+                viewModel.stopRingtonePreview()
+            } else {
+                val title = CallAlertManager.getRingtoneDisplayTitle(context, pickedUri)
+                viewModel.updateCustomRingtone(pickedUri.toString(), title)
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text(
+            text = "Ringtones & Call Notification Mode",
+            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.titleMedium
+        )
+
+        Card {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "INCOMING CALL ALERT MODE",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                val alertModes = listOf(
+                    "Ring + Vibrate" to "Play ringtone & vibrate",
+                    "Ring Only" to "Play ringtone without vibration",
+                    "Vibrate Only" to "Silent audio, vibrate on incoming call",
+                    "Silent" to "Suppress ringtone & vibration (banner only)"
+                )
+
+                alertModes.forEach { (modeKey, modeDesc) ->
+                    val isSelected = viewModel.callNotificationMode == modeKey
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { viewModel.callNotificationMode = modeKey }
+                            .padding(vertical = 6.dp, horizontal = 4.dp)
+                            .testTag("notification_mode_${modeKey.lowercase().replace(" ", "_").replace("+", "and")}"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = isSelected,
+                            onClick = { viewModel.callNotificationMode = modeKey }
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(modeKey, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text(
+                                text = modeDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Card {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "APP RINGTONE SOURCE",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                val isDefaultSelected = viewModel.ringtoneMode != "Custom" || viewModel.customRingtoneUri.isBlank()
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { viewModel.resetDefaultRingtone() }
+                        .padding(vertical = 4.dp)
+                        .testTag("ringtone_source_default"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = isDefaultSelected,
+                        onClick = { viewModel.resetDefaultRingtone() }
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Use Device Default Ringtone", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text(
+                            text = "Current system tone: $systemDefaultTitle",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                val openRingtonePicker = {
+                    val existingUri = if (viewModel.customRingtoneUri.isNotBlank()) {
+                        runCatching { Uri.parse(viewModel.customRingtoneUri) }.getOrNull()
+                    } else {
+                        RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_RINGTONE)
+                    }
+                    val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                        putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_RINGTONE)
+                        putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Select AeroSIP Ringtone")
+                        putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                        putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+                        putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, existingUri)
+                    }
+                    ringtonePickerLauncher.launch(intent)
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            if (viewModel.customRingtoneUri.isNotBlank()) {
+                                viewModel.ringtoneMode = "Custom"
+                            } else {
+                                openRingtonePicker()
+                            }
+                        }
+                        .padding(vertical = 4.dp)
+                        .testTag("ringtone_source_custom"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = !isDefaultSelected,
+                        onClick = {
+                            if (viewModel.customRingtoneUri.isNotBlank()) {
+                                viewModel.ringtoneMode = "Custom"
+                            } else {
+                                openRingtonePicker()
+                            }
+                        }
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Personal App Ringtone", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text(
+                            text = if (viewModel.customRingtoneUri.isNotBlank()) viewModel.customRingtoneTitle else "Tap to select a custom ringtone",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+
+                Button(
+                    onClick = openRingtonePicker,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("choose_personal_ringtone_button")
+                ) {
+                    Icon(Icons.Default.MusicNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Choose Personal Ringtone",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = { viewModel.toggleRingtonePreview() },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("preview_ringtone_button")
+                ) {
+                    Icon(
+                        imageVector = if (viewModel.isPreviewingRingtone) Icons.Default.Stop else Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (viewModel.isPreviewingRingtone) "Stop Preview" else "Test Sound",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CallRecordingsSettingsPanel(viewModel: MainViewModel) {
+    val recordings = viewModel.callRecordings
+    val totalKb = remember(recordings) { recordings.sumOf { it.sizeBytes } / 1024L }
+    val effectiveQuality = viewModel.getEffectiveRecordingQuality()
+    val effectiveRetention = viewModel.getEffectiveRetentionDays()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text(
+            text = "Call Recording & Retention Policy",
+            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.titleMedium
+        )
+
+        viewModel.lastPurgeStatusMessage?.let { msg ->
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = msg,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
+
+        Card {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Enable Call Recording", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Allow saving local call audio during connected VoIP calls",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = viewModel.callRecordingEnabled,
+                        onCheckedChange = { viewModel.callRecordingEnabled = it },
+                        modifier = Modifier.testTag("rec_enabled_switch")
+                    )
+                }
+
+                HorizontalDivider()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Auto-Record All Calls", fontWeight = FontWeight.SemiBold)
+                            if (!viewModel.isPremiumActive) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(4.dp)
+                                ) {
+                                    Text(
+                                        text = "PRO",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            "Automatically begin recording once a call connects",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = viewModel.callRecordingAutoStart && viewModel.isPremiumActive,
+                        onCheckedChange = { viewModel.setCallRecordingAutoStartSafely(it) },
+                        modifier = Modifier.testTag("rec_auto_start_switch")
+                    )
+                }
+            }
+        }
+
+        Card {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "RECORDING AUDIO QUALITY",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "Choose sample rate & clarity. Higher quality uses more disk space.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    com.example.data.RecordingRetentionManager.QUALITY_OPTIONS.forEach { quality ->
+                        val isProQuality = quality == com.example.data.RecordingRetentionManager.QUALITY_STUDIO_HD_48K
+                        val isSelected = effectiveQuality == quality
+                        val chipText = if (isProQuality && !viewModel.isPremiumActive) {
+                            "$quality [PRO]"
+                        } else {
+                            quality
+                        }
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { viewModel.selectRecordingQuality(quality) },
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("rec_quality_${com.example.data.RecordingRetentionManager.qualityTag(quality)}"),
+                            label = {
+                                Text(
+                                    text = chipText,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        Card {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "AUTO-PURGE RETENTION POLICY",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "Automatically remove call recordings older than the selected window (default: 30 Days).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    com.example.data.RecordingRetentionManager.RETENTION_OPTIONS_DAYS.forEach { days ->
+                        val isProForever = days <= 0
+                        val isSelected = effectiveRetention == days
+                        val labelText = buildString {
+                            append(com.example.data.RecordingRetentionManager.formatRetentionLabel(days))
+                            if (isProForever && !viewModel.isPremiumActive) append(" [PRO]")
+                        }
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { viewModel.selectRecordingRetentionDays(days) },
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("rec_retention_$days"),
+                            label = {
+                                Text(
+                                    text = labelText,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Local Recordings Storage", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Text(
+                            text = "${recordings.size} files • $totalKb KB used",
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { viewModel.purgeExpiredRecordings(notifyUser = true) },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("purge_expired_recordings_button")
+                    ) {
+                        Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Purge Now", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+

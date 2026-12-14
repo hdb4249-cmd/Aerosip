@@ -1,21 +1,28 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Keep source file names and line numbers for production crash diagnostics
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Linphone native SDK & JNI callbacks
+-keep class org.linphone.core.** { *; }
+-dontwarn org.linphone.core.**
+-keep class org.linphone.mediastream.** { *; }
+-dontwarn org.linphone.mediastream.**
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Moshi reflection / Kotlin codegen models
+-keepclassmembers class * {
+    @com.squareup.moshi.FromJson <methods>;
+    @com.squareup.moshi.ToJson <methods>;
+}
+-keep @com.squareup.moshi.JsonClass class * { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Google Play Billing
+-keep class com.android.billingclient.api.** { *; }
+
+# Firebase Messaging & App Services
+-keepclassmembers class * extends com.google.firebase.messaging.FirebaseMessagingService {
+    <init>();
+}
+
+# Android Telecom self-managed ConnectionService
+-keep class com.example.voip.AeroSipConnectionService { *; }
+-keep class com.example.voip.AeroSipConnection { *; }

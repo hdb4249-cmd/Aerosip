@@ -1,22 +1,24 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.CallMade
+import androidx.compose.material.icons.automirrored.filled.CallMissed
+import androidx.compose.material.icons.automirrored.filled.CallReceived
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,21 +26,33 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.CallLog
 import com.example.ui.MainViewModel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun HistoryScreen(
     viewModel: MainViewModel,
     modifier: Modifier = Modifier
 ) {
-    val logs by viewModel.callLogs.collectAsState()
-    var selectedFilter by remember { mutableStateOf("All") } // All, Outgoing, Incoming, Missed
+    val logs by viewModel.callLogs.collectAsStateWithLifecycle()
+    val safePlaceCall = com.example.ui.components.rememberSafeCallLauncher(viewModel)
+    var selectedFilter by remember { mutableStateOf("All") } // All, Incoming, Outgoing, Missed, Recordings
+    var showClearAllConfirm by remember { mutableStateOf(false) }
+
+    val incomingCount = remember(logs) { logs.count { it.callType == "Incoming" } }
+    val outgoingCount = remember(logs) { logs.count { it.callType == "Outgoing" } }
+    val missedCount = remember(logs) { logs.count { it.callType == "Missed" } }
 
     val filteredLogs = remember(logs, selectedFilter) {
         when (selectedFilter) {
@@ -54,68 +68,194 @@ fun HistoryScreen(
             .fillMaxSize()
             .padding(16.dp)
     ) {
-        // Bar of Header Actions
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "Recent Call Log",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Call History & Logs",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${logs.size} total • $missedCount missed",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (missedCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
-            if (logs.isNotEmpty()) {
+            if (logs.isNotEmpty() && selectedFilter != "Recordings") {
                 TextButton(
-                    onClick = { viewModel.clearAllHistory() },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary)
+                    onClick = { showClearAllConfirm = true },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("clear_call_logs_button")
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = "Clear History",
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Clear All", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = "Clear all call logs",
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Clear All", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
         }
 
+        if (showClearAllConfirm) {
+            AlertDialog(
+                onDismissRequest = { showClearAllConfirm = false },
+                title = { Text("Clear Call History?", fontWeight = FontWeight.Bold) },
+                text = { Text("Permanently remove all ${logs.size} call log entries? Call audio recordings will not be deleted.") },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showClearAllConfirm = false
+                            viewModel.clearAllHistory()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("confirm_clear_call_logs_button")
+                    ) {
+                        Text("Clear All", fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { showClearAllConfirm = false },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
+
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Filters Horizontal Pill Row (using custom chips)
-        Row(
+        val filterSpecs = listOf(
+            "All" to logs.size,
+            "Incoming" to incomingCount,
+            "Outgoing" to outgoingCount,
+            "Missed" to missedCount,
+            "Recordings" to viewModel.callRecordings.size
+        )
+
+        LazyRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf("All", "Outgoing", "Incoming", "Missed", "Recordings").forEach { fil ->
+            items(filterSpecs) { (fil, count) ->
                 val isActive = selectedFilter == fil
-                Box(
+                FilterChip(
+                    selected = isActive,
+                    onClick = { selectedFilter = fil },
                     modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable { selectedFilter = fil }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = fil,
-                        fontSize = 11.sp,
-                        color = if (isActive) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("call_log_filter_${fil.lowercase()}"),
+                    label = {
+                        Text(
+                            text = "$fil ($count)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
             }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
 
         if (selectedFilter == "Recordings") {
+            LaunchedEffect(selectedFilter) {
+                viewModel.loadCallRecordings()
+            }
             val recordings = viewModel.callRecordings
+            val retentionText = com.example.data.RecordingRetentionManager.formatRetentionLabel(
+                viewModel.getEffectiveRetentionDays()
+            )
+            viewModel.lastPurgeStatusMessage?.let { statusMsg ->
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .testTag("recordings_status_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = statusMsg,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = { viewModel.lastPurgeStatusMessage = null },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text("OK", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Quality: ${viewModel.getEffectiveRecordingQuality()}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Auto-Purge Policy: $retentionText",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            viewModel.settingsCategory = "Recordings"
+                            viewModel.navigateToTab(4)
+                        },
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("open_recording_settings_button")
+                    ) {
+                        Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Customize", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                }
+            }
+
             if (recordings.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -126,7 +266,7 @@ fun HistoryScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(
                             imageVector = Icons.Default.Mic,
-                            contentDescription = "Empty Recordings",
+                            contentDescription = "No recordings found",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
                             modifier = Modifier.size(64.dp)
                         )
@@ -148,9 +288,10 @@ fun HistoryScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 84.dp)
                 ) {
-                    items(recordings) { item ->
+                    items(recordings, key = { it.filePath }) { item ->
                         val isPlaying = viewModel.isPlayingRecording && viewModel.currentlyPlayingRecordingPath == item.filePath
                         Card(
                             modifier = Modifier.fillMaxWidth(),
@@ -187,18 +328,40 @@ fun HistoryScreen(
                                 Spacer(modifier = Modifier.width(14.dp))
 
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = item.fileName,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = item.fileName,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Surface(
+                                            color = if (isPlaying) Color(0xFF10B981).copy(alpha = 0.16f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                            shape = RoundedCornerShape(4.dp)
+                                        ) {
+                                            Text(
+                                                text = if (isPlaying) "PLAYING" else item.qualityBadge,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isPlaying) Color(0xFF10B981) else MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
                                     Spacer(modifier = Modifier.height(2.dp))
+                                    val purgeNote = item.expiresInDays?.let { d -> "Purge in ${d}d" } ?: "Kept"
                                     Text(
-                                        text = "${item.durationFormatted} • ${(item.sizeBytes / 1024)} KB",
+                                        text = "${item.durationFormatted} • ${(item.sizeBytes / 1024)} KB • $purgeNote",
                                         style = MaterialTheme.typography.bodySmall,
+                                        fontSize = 11.sp,
                                         fontFamily = FontFamily.Monospace,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
 
@@ -211,13 +374,13 @@ fun HistoryScreen(
                                         }
                                     },
                                     modifier = Modifier
-                                        .size(36.dp)
+                                        .size(48.dp)
                                         .clip(CircleShape)
                                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f))
                                 ) {
                                     Icon(
                                         imageVector = if (isPlaying) Icons.Default.Stop else Icons.Default.PlayArrow,
-                                        contentDescription = if (isPlaying) "Stop" else "Play",
+                                        contentDescription = if (isPlaying) "Stop playback" else "Play recording",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(20.dp)
                                     )
@@ -228,13 +391,13 @@ fun HistoryScreen(
                                 IconButton(
                                     onClick = { viewModel.deleteRecording(item.filePath) },
                                     modifier = Modifier
-                                        .size(36.dp)
+                                        .size(48.dp)
                                         .clip(CircleShape)
                                         .background(MaterialTheme.colorScheme.error.copy(alpha = 0.1f))
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Delete,
-                                        contentDescription = "Delete",
+                                        contentDescription = "Delete recording",
                                         tint = MaterialTheme.colorScheme.error,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -254,19 +417,19 @@ fun HistoryScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
                         imageVector = Icons.Default.Phone,
-                        contentDescription = "Empty Log",
+                        contentDescription = "No call logs found",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
                         modifier = Modifier.size(64.dp)
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        text = "No Call Logs Found",
+                        text = if (selectedFilter == "All") "No Call Logs Found" else "No $selectedFilter Calls",
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Simulated calls you make/receive are populated here.",
+                        text = "Incoming, outgoing, and missed calls are persisted locally in Room.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -276,12 +439,18 @@ fun HistoryScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(bottom = 84.dp)
             ) {
-                items(filteredLogs) { log ->
+                items(filteredLogs, key = { it.id }) { log ->
                     CallLogItem(
                         log = log,
-                        onBackdialClick = { viewModel.placeCall(log.phoneNumber) }
+                        onInspectInDialerClick = {
+                            viewModel.dialInput = log.phoneNumber
+                            viewModel.showDialerSheet = true
+                        },
+                        onBackdialClick = { safePlaceCall(log.phoneNumber) },
+                        onDeleteClick = { viewModel.deleteCallLog(log.id) }
                     )
                 }
             }
@@ -292,119 +461,162 @@ fun HistoryScreen(
 @Composable
 fun CallLogItem(
     log: CallLog,
-    onBackdialClick: () -> Unit
+    onInspectInDialerClick: () -> Unit = {},
+    onBackdialClick: () -> Unit,
+    onDeleteClick: () -> Unit = {}
 ) {
+    val (typeIcon, typeColor, typeLabel) = when (log.callType) {
+        "Incoming" -> Triple(Icons.AutoMirrored.Filled.CallReceived, Color(0xFF10B981), "Incoming")
+        "Outgoing" -> Triple(Icons.AutoMirrored.Filled.CallMade, Color(0xFF3B82F6), "Outgoing")
+        else -> Triple(Icons.AutoMirrored.Filled.CallMissed, Color(0xFFEF4444), "Missed")
+    }
+
+    val formattedTime = remember(log.timestamp) {
+        val diff = System.currentTimeMillis() - log.timestamp
+        when {
+            diff < 60_000 -> "Just now"
+            diff < 3600_000 -> "${diff / 60_000}m ago"
+            diff < 86400_000 -> SimpleDateFormat("HH:mm", Locale.US).format(Date(log.timestamp))
+            else -> SimpleDateFormat("MMM d", Locale.US).format(Date(log.timestamp))
+        }
+    }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onBackdialClick() },
+            .testTag("call_log_item_${log.id}")
+            .clickable { onInspectInDialerClick() },
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
         ),
         border = BorderStroke(
             width = 1.dp,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+            color = if (log.callType == "Missed") typeColor.copy(alpha = 0.28f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
         )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Direction Vector Icon
-            val iconAndColor = when (log.callType) {
-                "Outgoing" -> Pair(Icons.AutoMirrored.Filled.ArrowForward, Color(0xFF1E88E5))
-                "Incoming" -> Pair(Icons.AutoMirrored.Filled.ArrowBack, Color(0xFF43A047))
-                else -> Pair(Icons.Default.Phone, Color(0xFFE53935))
-            }
-            val icon = iconAndColor.first
-            val color = iconAndColor.second
-
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
-                    .background(color.copy(alpha = 0.12f)),
+                    .background(typeColor.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = icon,
-                    contentDescription = log.callType,
-                    tint = color,
-                    modifier = Modifier.size(20.dp)
+                    imageVector = typeIcon,
+                    contentDescription = "$typeLabel call indicator",
+                    tint = typeColor,
+                    modifier = Modifier.size(22.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(12.dp))
 
-            // Details section
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = log.contactName ?: log.phoneNumber,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    color = if (log.callType == "Missed") Color(0xFFD32F2F) else MaterialTheme.colorScheme.onSurface
-                )
-                
-                Spacer(modifier = Modifier.height(2.dp))
-
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = if (log.contactName != null) log.phoneNumber else log.callType,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = log.contactName?.takeIf { it.isNotBlank() } ?: log.phoneNumber,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (log.callType == "Missed") typeColor else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
-
-                    if (log.durationSeconds > 0) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Surface(
+                        color = typeColor.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
                         Text(
-                            text = " • ",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        val mStr = log.durationSeconds / 60
-                        val sStr = log.durationSeconds % 60
-                        val textDur = if (mStr > 0) "${mStr}m ${sStr}s" else "${sStr}s"
-                        Text(
-                            text = textDur,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = typeLabel,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = typeColor,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 }
+
+                Spacer(modifier = Modifier.height(3.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = log.phoneNumber,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    val durationText = if (log.durationSeconds > 0) {
+                        val m = log.durationSeconds / 60
+                        val s = log.durationSeconds % 60
+                        if (m > 0) "${m}m ${s}s" else "${s}s"
+                    } else if (log.callType == "Missed") {
+                        "No answer"
+                    } else {
+                        "0s"
+                    }
+                    Text(
+                        text = " • $durationText • $formattedTime",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+
+                if (log.accountLabel.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Via ${log.accountLabel}",
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
-            // Simple pure-Kotlin relative timestamp formatter (fully portable)
-            val relativeTime = remember(log.timestamp) {
-                val diff = System.currentTimeMillis() - log.timestamp
-                if (diff < 60_000) "Just now"
-                else if (diff < 3600_000) "${diff / 60_000}m ago"
-                else if (diff < 86400_000) "${diff / 3600_000}h ago"
-                else "${diff / 86400_000}d ago"
-            }
-
-            Text(
-                text = relativeTime,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 8.dp)
-            )
-
-            // Direct dial callback circle button
             IconButton(
                 onClick = onBackdialClick,
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f))
+                    .testTag("call_log_dial_${log.id}")
             ) {
                 Icon(
                     imageVector = Icons.Default.Call,
-                    contentDescription = "Dial Back",
+                    contentDescription = "Redial ${log.phoneNumber}",
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(4.dp))
+
+            IconButton(
+                onClick = onDeleteClick,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("call_log_delete_${log.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = "Delete call log entry",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }

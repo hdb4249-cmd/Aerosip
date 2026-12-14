@@ -3,6 +3,7 @@ package com.example.voip
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -17,7 +18,7 @@ enum class SipDirection {
 data class SipPacketLog(
     val id: String = UUID.randomUUID().toString(),
     val timestampMs: Long = System.currentTimeMillis(),
-    val formattedTime: String = SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault()).format(Date(timestampMs)),
+    val formattedTime: String = SipDiagnosticsLogger.formatTime(timestampMs),
     val direction: SipDirection,
     val methodOrStatus: String,
     val callId: String = "",
@@ -35,15 +36,27 @@ object SipDiagnosticsLogger {
     private val _logs = MutableStateFlow<List<SipPacketLog>>(emptyList())
     val logs: StateFlow<List<SipPacketLog>> = _logs.asStateFlow()
 
-    private val timeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault())
+    private val threadLocalTimeFormat = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    }
+
+    fun formatTime(timestampMs: Long): String {
+        return try {
+            threadLocalTimeFormat.get()?.format(Date(timestampMs)) ?: "00:00:00.000"
+        } catch (_: Throwable) {
+            "00:00:00.000"
+        }
+    }
 
     fun log(packet: SipPacketLog) {
-        val current = _logs.value.toMutableList()
-        current.add(0, packet) // latest first
-        if (current.size > MAX_LOG_CAPACITY) {
-            _logs.value = current.subList(0, MAX_LOG_CAPACITY)
-        } else {
-            _logs.value = current
+        _logs.update { current ->
+            val updated = ArrayList<SipPacketLog>(minOf(current.size + 1, MAX_LOG_CAPACITY))
+            updated.add(packet)
+            val copyCount = minOf(current.size, MAX_LOG_CAPACITY - 1)
+            for (i in 0 until copyCount) {
+                updated.add(current[i])
+            }
+            updated
         }
     }
 
@@ -55,7 +68,7 @@ object SipDiagnosticsLogger {
         var cseq = ""
         var from = ""
         var to = ""
-        var hasSdp = raw.contains("v=0") || raw.contains("c=IN IP4") || raw.contains("m=audio")
+        val hasSdp = raw.contains("v=0") || raw.contains("c=IN IP4") || raw.contains("m=audio")
 
         val lines = raw.lines()
         val firstLine = lines.firstOrNull { it.isNotBlank() }?.trim() ?: ""
@@ -102,9 +115,10 @@ object SipDiagnosticsLogger {
             if (hasSdp) append(" (SDP Media Included)")
         }
 
+        val nowMs = System.currentTimeMillis()
         val logItem = SipPacketLog(
-            timestampMs = System.currentTimeMillis(),
-            formattedTime = timeFormat.format(Date()),
+            timestampMs = nowMs,
+            formattedTime = formatTime(nowMs),
             direction = direction,
             methodOrStatus = methodOrStatus,
             callId = callId,

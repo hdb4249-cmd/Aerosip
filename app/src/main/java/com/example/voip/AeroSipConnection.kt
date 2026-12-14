@@ -5,35 +5,43 @@ import android.telecom.DisconnectCause
 
 class AeroSipConnection : Connection() {
 
+    private fun clearIfCurrent() {
+        if (AeroSipConnectionService.currentConnection === this) {
+            AeroSipConnectionService.currentConnection = null
+        }
+    }
+
     override fun onAnswer() {
         super.onAnswer()
-        setActive()
+        try { setActive() } catch (_: Throwable) {}
         AeroSipTelecomBridge.notifyAnswer()
     }
 
     override fun onReject() {
         super.onReject()
-        setDisconnected(DisconnectCause(DisconnectCause.REJECTED))
-        destroy()
+        clearIfCurrent()
+        try { setDisconnected(DisconnectCause(DisconnectCause.REJECTED)) } catch (_: Throwable) {}
+        try { destroy() } catch (_: Throwable) {}
         AeroSipTelecomBridge.notifyReject()
     }
 
     override fun onDisconnect() {
         super.onDisconnect()
-        setDisconnected(DisconnectCause(DisconnectCause.LOCAL))
-        destroy()
+        clearIfCurrent()
+        try { setDisconnected(DisconnectCause(DisconnectCause.LOCAL)) } catch (_: Throwable) {}
+        try { destroy() } catch (_: Throwable) {}
         AeroSipTelecomBridge.notifyDisconnect()
     }
 
     override fun onHold() {
         super.onHold()
-        setOnHold()
+        try { setOnHold() } catch (_: Throwable) {}
         AeroSipTelecomBridge.notifyHold(true)
     }
 
     override fun onUnhold() {
         super.onUnhold()
-        setActive()
+        try { setActive() } catch (_: Throwable) {}
         AeroSipTelecomBridge.notifyHold(false)
     }
 

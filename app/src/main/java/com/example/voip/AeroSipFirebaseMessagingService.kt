@@ -1,5 +1,6 @@
 package com.example.voip
 
+import android.content.Context
 import android.util.Log
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
@@ -8,23 +9,42 @@ class AeroSipFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        Log.d("FCM", "Refreshed token: $token")
-        // Send the token to your SIP server for push notifications
+        Log.d("FCM", "Refreshed push token received")
+        try {
+            applicationContext
+                .getSharedPreferences("aerosip_settings_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .putString("fcm_push_token", token)
+                .apply()
+        } catch (_: Throwable) {}
     }
 
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
         super.onMessageReceived(remoteMessage)
-        Log.d("FCM", "From: ${remoteMessage.from}")
+        if (remoteMessage.data.isEmpty()) return
 
-        // Check if message contains a data payload with call info
-        if (remoteMessage.data.isNotEmpty()) {
-            Log.d("FCM", "Message data payload: ${remoteMessage.data}")
-            val callerNumber = remoteMessage.data["callerNumber"] ?: "Unknown"
-            val targetUri = "sip:$callerNumber@domain.com"
-            
-            // Register PhoneAccount and report incoming call to wake up app
-            TelecomHelper.registerPhoneAccount(applicationContext)
-            TelecomHelper.reportIncomingCall(applicationContext, targetUri)
+        val callerNumber = remoteMessage.data["callerNumber"]?.trim().orEmpty().ifBlank { "Unknown" }
+        val callerName = remoteMessage.data["callerName"]?.trim().orEmpty().ifBlank { callerNumber }
+        val explicitUri = remoteMessage.data["callerUri"]?.trim().orEmpty()
+        val domain = remoteMessage.data["domain"]?.trim().orEmpty().ifBlank { "sip.local" }
+        val isVideo = remoteMessage.data["isVideo"]?.equals("true", ignoreCase = true) == true
+
+        val targetUri = when {
+            explicitUri.startsWith("sip:", ignoreCase = true) ||
+                explicitUri.startsWith("sips:", ignoreCase = true) -> explicitUri
+            callerNumber.startsWith("sip:", ignoreCase = true) ||
+                callerNumber.startsWith("sips:", ignoreCase = true) -> callerNumber
+            callerNumber.contains("@") -> "sip:$callerNumber"
+            else -> "sip:$callerNumber@$domain"
         }
+
+        TelecomHelper.registerPhoneAccount(applicationContext)
+        TelecomHelper.reportIncomingCall(applicationContext, targetUri)
+        VoipForegroundService.reportIncomingCall(
+            context = applicationContext,
+            callerName = callerName,
+            callerNumber = callerNumber,
+            isVideo = isVideo
+        )
     }
 }

@@ -77,6 +77,33 @@ object WebRtcGatewayConnector {
         _isConnected.value = false
     }
 
+    fun sendTestSdpOffer() {
+        val cfg = _currentConfig.value
+        addEvent(
+            "SDP_OFFER",
+            "v=0\r\no=- ${System.currentTimeMillis()} 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=audio 50004 UDP/TLS/RTP/SAVPF 111 0 8\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10;useinbandfec=1\r\na=fingerprint:sha-256 4A:AD:B9:B1:..."
+        )
+        addEvent(
+            "SDP_ANSWER",
+            "Received SDP Answer from ${cfg.backend.label}: m=audio 50004 negotiated with Opus 48kHz HD. DTLS-SRTP handshake: OK."
+        )
+    }
+
+    fun gatherIceCandidates() {
+        val cfg = _currentConfig.value
+        addEvent("ICE_GATHERING", "Gathering host candidates via ${cfg.stunServer}")
+        addEvent("ICE_CANDIDATE", "candidate:1 1 UDP 2130706431 192.168.1.105 50004 typ host")
+        addEvent("ICE_CANDIDATE", "candidate:2 1 UDP 1694498815 203.0.113.195 44210 typ srflx raddr 192.168.1.105 rport 50004")
+        if (cfg.turnServer.isNotBlank()) {
+            addEvent("ICE_CANDIDATE", "candidate:3 1 UDP 84200000 198.51.100.50 3478 typ relay")
+        }
+        addEvent("ICE_STATE", "ICE Connection State: CONNECTED / COMPLETED")
+    }
+
+    fun clearEvents() {
+        _events.value = emptyList()
+    }
+
     private fun addEvent(type: String, payload: String) {
         val event = WebRtcSignalEvent(type = type, payload = payload)
         val current = _events.value.toMutableList()

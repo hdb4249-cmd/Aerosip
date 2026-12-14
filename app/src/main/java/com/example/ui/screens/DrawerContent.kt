@@ -3,8 +3,10 @@ package com.example.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.*
@@ -17,8 +19,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.MainViewModel
@@ -38,69 +42,110 @@ fun DrawerContent(
             .width(300.dp)
             .background(MaterialTheme.colorScheme.surface)
             .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
-        // AeroSIP Drawer Header Panel
+        // Drawer Header Panel
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color(0xFF0F172A)) // High-fidelity deep cyber slate theme
+                .background(Color(0xFF0F172A))
                 .padding(20.dp)
         ) {
             Column {
-                // Header Promo Banner: "Upgrade to PREMIUM now!"
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFF10B981), shape = RoundedCornerShape(4.dp)) // Emerald accent
-                        .padding(vertical = 4.dp, horizontal = 8.dp)
-                        .clickable {
-                            viewModel.currentScreen = "PremiumCenter"
-                            onCloseDrawer()
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Upgrade to PREMIUM now!",
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        fontSize = 11.sp
-                    )
+                if (viewModel.isPremiumActive) {
+                    Surface(
+                        color = Color(0xFF10B981).copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                viewModel.navigateToScreen("PremiumCenter")
+                                onCloseDrawer()
+                            }
+                            .testTag("drawer_pro_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Verified,
+                                contentDescription = "AeroSIP Pro Active",
+                                tint = Color(0xFF34D399),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "AeroSIP PRO • Ad-Free (${viewModel.subscriptionEntitlement.remainingDays}d)",
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF6EE7B7),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF10B981))
+                            .clickable {
+                                viewModel.navigateToScreen("PremiumCenter")
+                                onCloseDrawer()
+                            }
+                            .padding(vertical = 8.dp, horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Upgrade to AeroSIP Pro",
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
-
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Universal custom AeroSipLogo
                     AeroSipLogo(
-                        modifier = Modifier.size(54.dp),
-                        primaryColor = Color(0xFF38BDF8),   // Vibrant Cyber Sky Blue
-                        secondaryColor = Color(0xFF818CF8), // Deep Indigo Blue
-                        isAnimated = true
+                        modifier = Modifier.size(52.dp),
+                        primaryColor = Color(0xFF38BDF8),
+                        secondaryColor = Color(0xFF818CF8),
+                        isAnimated = false
                     )
 
                     Spacer(modifier = Modifier.width(14.dp))
 
                     Column {
                         Text(
-                            text = if (activeLine != null) "${activeLine.username}@${activeLine.domain}" else "No Line Configured",
+                            text = if (activeLine != null) "${activeLine.username}@${activeLine.domain}" else "No Active SIP Line",
                             fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
+                            fontSize = 14.sp,
                             color = Color.White,
                             fontFamily = FontFamily.Monospace,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        Spacer(modifier = Modifier.height(4.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 modifier = Modifier
-                                    .size(6.dp)
+                                    .size(7.dp)
                                     .clip(CircleShape)
-                                    .background(if (activeLine != null) Color(0xFF10B981) else Color.Gray)
+                                    .background(if (activeLine != null) Color(0xFF10B981) else Color(0xFF94A3B8))
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (activeLine != null) "Account is ready" else "Offline / No Registered Link",
+                                text = if (activeLine != null) "Line Ready" else "Standby",
                                 fontSize = 12.sp,
-                                color = if (activeLine != null) Color(0xFF10B981) else Color.LightGray
+                                color = if (activeLine != null) Color(0xFF10B981) else Color(0xFFCBD5E1)
                             )
                         }
                     }
@@ -108,22 +153,33 @@ fun DrawerContent(
             }
         }
 
-        // Drawer Menu Links List
-        Spacer(modifier = Modifier.height(10.dp))
-
+        // Scrollable Drawer Menu Links (de-duplicated & aligned with production tabs)
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             DrawerMenuItem(
                 icon = Icons.Default.Settings,
                 label = "Settings",
+                tag = "drawer_settings",
                 onClick = {
-                    viewModel.currentScreen = "Main"
-                    viewModel.activeTab = 4
+                    viewModel.navigateToTab(4)
                     viewModel.settingsCategory = null
+                    onCloseDrawer()
+                }
+            )
+
+            DrawerMenuItem(
+                icon = Icons.Default.NotificationsActive,
+                label = "Ringtones & Alerts",
+                badgeText = viewModel.callNotificationMode,
+                tag = "drawer_ringtones",
+                onClick = {
+                    viewModel.settingsCategory = "Ringtones"
+                    viewModel.navigateToTab(4)
                     onCloseDrawer()
                 }
             )
@@ -131,47 +187,30 @@ fun DrawerContent(
             DrawerMenuItem(
                 icon = Icons.Default.BugReport,
                 label = "SIP Packet Inspector",
-                badgeText = "Live",
+                badgeText = if (viewModel.isPremiumActive) "Pro" else "${viewModel.remainingFreeInspectorToday()}/${com.example.billing.FeatureTierCatalog.FREE_DAILY_INSPECTOR_LIMIT}",
+                tag = "drawer_sip_inspector",
                 onClick = {
-                    viewModel.currentScreen = "SipDiagnostics"
+                    viewModel.openSipDiagnosticsWithQuota()
                     onCloseDrawer()
                 }
             )
 
             DrawerMenuItem(
-                icon = Icons.Default.Science,
-                label = "VoIP Test Automation Suite",
-                badgeText = "Auto",
+                icon = Icons.Default.Verified,
+                label = "Connection Self-Check",
+                badgeText = "Suite",
+                tag = "drawer_self_check",
                 onClick = {
-                    viewModel.currentScreen = "TestConsole"
-                    onCloseDrawer()
-                }
-            )
-
-            DrawerMenuItem(
-                icon = Icons.Default.Hub,
-                label = "Telephony Repositories Hub",
-                badgeText = "4 Modules",
-                onClick = {
-                    viewModel.currentScreen = "RepoHub"
-                    onCloseDrawer()
-                }
-            )
-
-            DrawerMenuItem(
-                icon = Icons.Default.HeadsetMic,
-                label = "Call Center ACD & Wallboard",
-                badgeText = "Live",
-                onClick = {
-                    viewModel.currentScreen = "AcdWallboard"
+                    viewModel.navigateToScreen("TestConsole")
                     onCloseDrawer()
                 }
             )
 
             DrawerMenuItem(
                 icon = Icons.Default.CloudSync,
-                label = "Ingest PBX Config Repo",
-                badgeText = "PJSIP",
+                label = "Import SIP Config",
+                badgeText = "Config",
+                tag = "drawer_import_config",
                 onClick = {
                     viewModel.showPbxImportDialog = true
                     onCloseDrawer()
@@ -180,8 +219,9 @@ fun DrawerContent(
 
             DrawerMenuItem(
                 icon = Icons.Default.CloudDownload,
-                label = "ICTPBX Auto-Provision",
-                badgeText = "MCP",
+                label = "Auto-Provision PBX",
+                badgeText = "Cloud",
+                tag = "drawer_auto_provision",
                 onClick = {
                     viewModel.showIctPbxDialog = true
                     onCloseDrawer()
@@ -189,68 +229,32 @@ fun DrawerContent(
             )
 
             DrawerMenuItem(
-                icon = Icons.Default.Star,
-                label = "Premium evaluation",
-                badgeText = if (viewModel.isEvaluationActive) "Active" else "Watch Ad",
-                onClick = {
-                    if (viewModel.isEvaluationActive) {
-                        viewModel.currentScreen = "PremiumCenter"
-                    } else {
-                        viewModel.showUnlockPromptDialog = true
-                    }
-                    onCloseDrawer()
-                }
-            )
-
-            val errorsCount = accountsList.count { it.status == "Registration Failed" }
-            DrawerMenuItem(
-                icon = Icons.Default.Warning,
-                label = "Network Warnings",
-                badgeText = if (errorsCount > 0) "$errorsCount alert" else null,
-                onClick = {
-                    viewModel.currentScreen = "Main"
-                    viewModel.activeTab = 4
-                    viewModel.settingsCategory = "Accounts"
-                    onCloseDrawer()
-                }
-            )
-
-            DrawerMenuItem(
-                icon = Icons.Default.Phone,
-                label = "Upcoming releases",
-                badgeText = "Soon",
-                onClick = {
-                    viewModel.currentScreen = "PremiumCenter"
-                    onCloseDrawer()
-                }
-            )
-
-            DrawerMenuItem(
                 icon = Icons.Default.Info,
-                label = "About applet info",
+                label = "About & Privacy",
+                tag = "drawer_about",
                 onClick = {
-                    viewModel.currentScreen = "About"
+                    viewModel.navigateToScreen("About")
                     onCloseDrawer()
                 }
             )
         }
 
-        // Drawer Footer with Google Sign-In Account Info & Sign Out
+        // Drawer Footer with Account Mode
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(20.dp),
+                .padding(horizontal = 18.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             HorizontalDivider(color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f))
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             if (viewModel.googleEmail != null) {
                 val email = viewModel.googleEmail!!
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 12.dp),
+                        .padding(bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -260,40 +264,50 @@ fun DrawerContent(
                     ) {
                         Icon(
                             imageVector = Icons.Default.AccountCircle,
-                            contentDescription = "Google Account",
+                            contentDescription = "Signed-in account",
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
+                            val accountTag = if (viewModel.isNewGoogleAccount) "New Account" else "Returning Account"
+                            val validitySummary = if (viewModel.isPremiumActive) {
+                                "${viewModel.subscriptionEntitlement.remainingDays}d Pro left"
+                            } else {
+                                accountTag
+                            }
                             Text(
-                                text = "Google Account",
+                                text = validitySummary,
                                 fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (viewModel.isPremiumActive) Color(0xFF10B981) else MaterialTheme.colorScheme.primary
                             )
                             Text(
                                 text = email,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
                     IconButton(
                         onClick = {
-                            viewModel.billingManager.saveGoogleSignIn(null)
-                            viewModel.currentScreen = "GoogleSignIn"
+                            viewModel.billingManager.signOut()
+                            viewModel.navigateToScreen("GoogleSignIn")
                             onCloseDrawer()
                         },
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("drawer_sign_out_button")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ExitToApp,
                             contentDescription = "Sign Out",
                             tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -301,7 +315,7 @@ fun DrawerContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 12.dp),
+                        .padding(bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -311,50 +325,49 @@ fun DrawerContent(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Person,
-                            contentDescription = "Guest Account",
+                            contentDescription = "Account mode",
                             tint = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text(
-                                text = "Account Mode",
+                                text = "Profile Mode",
                                 fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                             )
                             Text(
-                                text = "Guest User (Basic Level)",
-                                fontSize = 11.sp,
+                                text = if (viewModel.isGuestMode) "Free Guest Mode" else "Signed Out",
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
                     OutlinedButton(
                         onClick = {
-                            viewModel.currentScreen = "GoogleSignIn"
+                            viewModel.navigateToScreen("GoogleSignIn")
                             onCloseDrawer()
                         },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        modifier = Modifier.height(30.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("drawer_sign_in_button")
                     ) {
-                        Text("Sign In", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Sign In", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
 
             Text(
-                text = "AeroSIP Companion v1.0.4",
+                text = "AeroSIP Softphone v${com.example.BuildConfig.VERSION_NAME}",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-            )
-            Text(
-                text = "For professional evaluation & QA validation",
-                fontSize = 9.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
             )
         }
     }
@@ -365,13 +378,16 @@ fun DrawerMenuItem(
     icon: ImageVector,
     label: String,
     badgeText: String? = null,
+    tag: String = "",
     onClick: () -> Unit
 ) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(10.dp))
-            .clickable { onClick() },
+            .clickable { onClick() }
+            .let { if (tag.isNotEmpty()) it.testTag(tag) else it },
         color = Color.Transparent
     ) {
         Row(
@@ -381,35 +397,39 @@ fun DrawerMenuItem(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                 modifier = Modifier.size(22.dp)
             )
 
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(14.dp))
 
             Text(
                 text = label,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
 
             if (badgeText != null) {
+                Spacer(modifier = Modifier.width(8.dp))
                 Box(
                     modifier = Modifier
                         .background(
-                            if (badgeText == "Active") Color(0xFF4CAF50).copy(alpha = 0.15f)
-                            else MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                            shape = RoundedCornerShape(4.dp)
+                            if (badgeText == "Active" || badgeText == "Pro") Color(0xFF4CAF50).copy(alpha = 0.15f)
+                            else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(6.dp)
                         )
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
                 ) {
                     Text(
                         text = badgeText,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (badgeText == "Active") Color(0xFF43A047) else MaterialTheme.colorScheme.primary
+                        maxLines = 1,
+                        color = if (badgeText == "Active" || badgeText == "Pro") Color(0xFF10B981) else MaterialTheme.colorScheme.primary
                     )
                 }
             }

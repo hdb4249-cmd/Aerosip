@@ -1,13 +1,26 @@
 package com.example.ui
 
-import androidx.compose.animation.*
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -17,16 +30,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import android.webkit.WebView
-import android.annotation.SuppressLint
-import com.example.ui.screens.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.components.AdBannerBar
 import com.example.ui.dialogs.PbxImportDialog
-import kotlinx.coroutines.delay
+import com.example.ui.screens.*
 import kotlinx.coroutines.launch
 
 @Composable
@@ -34,41 +52,64 @@ fun AeroSipApp(
     viewModel: MainViewModel,
     modifier: Modifier = Modifier
 ) {
-    val focusManager = LocalFocusManager.current
-    var showDialerSheet by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        viewModel.refreshMissingPermissions(context)
+    }
+
+    val isDialerVisible = viewModel.showDialerSheet
+
+    if (viewModel.currentScreen != "Main" || viewModel.activeTab != 0 || isDialerVisible || viewModel.settingsCategory != null) {
+        BackHandler {
+            viewModel.navigateBack()
+        }
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Main Dynamic Router Shell
         AnimatedContent(
             targetState = viewModel.currentScreen,
-            transitionSpec = {
-                fadeIn() togetherWith fadeOut()
-            },
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
             label = "ScreenRouting"
         ) { screen ->
             when (screen) {
                 "Splash" -> {
                     SplashScreen(
                         onAnimationFinished = {
-                            if (viewModel.googleEmail == null && !viewModel.isGuestMode) {
-                                viewModel.currentScreen = "GoogleSignIn"
-                            } else {
-                                viewModel.currentScreen = "Main"
-                                viewModel.billingManager.queryPurchasesAsync()
-                            }
+                            viewModel.currentScreen = "Main"
+                            viewModel.billingManager.queryPurchasesAsync()
+                            viewModel.refreshMissingPermissions(context)
                         }
                     )
                 }
                 "GoogleSignIn" -> {
-                    com.example.ui.screens.GoogleSignInScreen(viewModel = viewModel)
+                    GoogleSignInScreen(viewModel = viewModel)
                 }
                 "Main" -> {
                     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
                     val scope = rememberCoroutineScope()
+                    val focusManager = LocalFocusManager.current
+                    val keyboardController = LocalSoftwareKeyboardController.current
+
+                    LaunchedEffect(drawerState.currentValue, drawerState.targetValue, drawerState.isOpen) {
+                        if (drawerState.isOpen || drawerState.targetValue == DrawerValue.Open) {
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                        }
+                    }
+
+                    LaunchedEffect(viewModel.activeTab, viewModel.currentScreen, isDialerVisible) {
+                        if (viewModel.activeTab != 1 || viewModel.currentScreen != "Main" || isDialerVisible) {
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                        }
+                    }
 
                     ModalNavigationDrawer(
                         drawerState = drawerState,
@@ -87,8 +128,8 @@ fun AeroSipApp(
                                         .background(
                                             Brush.verticalGradient(
                                                 colors = listOf(
-                                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
-                                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
                                                 )
                                             )
                                         )
@@ -98,214 +139,391 @@ fun AeroSipApp(
                                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
                                             shape = RoundedCornerShape(0.dp)
                                         )
-                                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                                        .padding(horizontal = 16.dp, vertical = 10.dp)
                                 ) {
+                                    val topBarAccounts by viewModel.accounts.collectAsStateWithLifecycle()
+                                    val activeRegisteredCount = remember(topBarAccounts) {
+                                        topBarAccounts.count { it.status == "Registered" }
+                                    }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        // Header Brand with Custom Icon
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
                                             IconButton(
-                                                onClick = { scope.launch { drawerState.open() } },
-                                                modifier = Modifier.size(38.dp)
+                                                onClick = {
+                                                    focusManager.clearFocus(force = true)
+                                                    keyboardController?.hide()
+                                                    scope.launch { drawerState.open() }
+                                                },
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .testTag("open_drawer_button")
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Default.Menu,
-                                                    contentDescription = "Open App Menu",
+                                                    contentDescription = "Open navigation menu",
                                                     tint = MaterialTheme.colorScheme.onSurface
                                                 )
                                             }
-                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
                                             AeroSipLogo(
-                                                modifier = Modifier.size(34.dp),
+                                                modifier = Modifier.size(30.dp),
                                                 isAnimated = false
                                             )
-                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Spacer(modifier = Modifier.width(8.dp))
                                             Text(
-                                                text = "AeroSIP Companion",
+                                                text = "AeroSIP Softphone",
                                                 fontWeight = FontWeight.Black,
-                                                fontSize = 20.sp,
-                                                letterSpacing = (-0.5).sp,
+                                                fontSize = 18.sp,
+                                                letterSpacing = (-0.4).sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
                                         }
 
-                                    // Quick Dialer sheet activator at top right
-                                    IconButton(
-                                        onClick = { showDialerSheet = true },
-                                        modifier = Modifier
-                                            .size(42.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Phone,
-                                            contentDescription = "Open Dialer",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            val onlineGreen = Color(0xFF10B981)
+                                            Surface(
+                                                onClick = {
+                                                    viewModel.activeTab = 4
+                                                    viewModel.settingsCategory = "Accounts"
+                                                },
+                                                shape = RoundedCornerShape(20.dp),
+                                                color = if (activeRegisteredCount > 0) {
+                                                    onlineGreen.copy(alpha = 0.14f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                                                },
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (activeRegisteredCount > 0) onlineGreen.copy(alpha = 0.45f)
+                                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                                ),
+                                                modifier = Modifier.testTag("topbar_sip_status_pill")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(7.dp)
+                                                            .clip(CircleShape)
+                                                            .background(
+                                                                if (activeRegisteredCount > 0) onlineGreen
+                                                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                                            )
+                                                    )
+                                                    Text(
+                                                        text = if (activeRegisteredCount > 0) "$activeRegisteredCount Live" else "Standby",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (activeRegisteredCount > 0) onlineGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
-                                }
 
-                                // Interactive Contextual element underneath header depending on selected tab
-                                if (viewModel.activeTab == 1) { // Contacts Tab
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(46.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-                                            .border(
-                                                width = 1.dp,
-                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                                                shape = RoundedCornerShape(12.dp)
-                                            )
-                                            .padding(horizontal = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Search,
-                                            contentDescription = "Search",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        OutlinedTextField(
-                                            value = viewModel.searchQuery,
-                                            onValueChange = { viewModel.searchQuery = it },
-                                            placeholder = {
-                                                Text(
-                                                    "Search VoIP directory...",
-                                                    color = Color.Gray,
-                                                    fontSize = 14.sp
+                                    // Permission readiness banner if Microphone, Camera (when video enabled), or Notification permission is pending
+                                    val needsMediaOrNotifPermission = remember(viewModel.missingCallPermissions, viewModel.videoEnabled) {
+                                        viewModel.missingCallPermissions.contains(Manifest.permission.RECORD_AUDIO) ||
+                                            (viewModel.videoEnabled && viewModel.missingCallPermissions.contains(Manifest.permission.CAMERA)) ||
+                                            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                                viewModel.missingCallPermissions.contains(Manifest.permission.POST_NOTIFICATIONS))
+                                    }
+                                    if (needsMediaOrNotifPermission) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.8f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.MicOff,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Text(
+                                                        text = "Microphone${if (viewModel.videoEnabled) ", camera" else ""}, & notifications needed for background VoIP calls",
+                                                        fontSize = 11.sp,
+                                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                TextButton(
+                                                    onClick = {
+                                                        permissionLauncher.launch(viewModel.requiredCallPermissions().toTypedArray())
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                                    modifier = Modifier
+                                                        .defaultMinSize(minHeight = 48.dp)
+                                                        .testTag("grant_permissions_button")
+                                                ) {
+                                                    Text(
+                                                        text = "Enable",
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if (viewModel.activeTab == 1) {
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .defaultMinSize(minHeight = 52.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f),
+                                                    shape = RoundedCornerShape(14.dp)
                                                 )
-                                            },
-                                            singleLine = true,
-                                            modifier = Modifier.weight(1f),
-                                            textStyle = LocalTextStyle.current.copy(fontSize = 14.sp),
-                                            colors = OutlinedTextFieldDefaults.colors(
-                                                unfocusedBorderColor = Color.Transparent,
-                                                focusedBorderColor = Color.Transparent
+                                                .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Search,
+                                                contentDescription = "Search directory",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
                                             )
-                                        )
-                                        if (viewModel.searchQuery.isNotEmpty()) {
-                                            IconButton(onClick = { viewModel.searchQuery = "" }) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Close,
-                                                    contentDescription = "Clear Search",
-                                                    tint = Color.Gray,
-                                                    modifier = Modifier.size(16.dp)
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(vertical = 4.dp),
+                                                contentAlignment = Alignment.CenterStart
+                                            ) {
+                                                if (viewModel.searchQuery.isEmpty()) {
+                                                    Text(
+                                                        text = "Search VoIP directory...",
+                                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                                            fontSize = 15.sp,
+                                                            lineHeight = 20.sp
+                                                        ),
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                BasicTextField(
+                                                    value = viewModel.searchQuery,
+                                                    onValueChange = { viewModel.searchQuery = it },
+                                                    singleLine = true,
+                                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontSize = 15.sp,
+                                                        lineHeight = 20.sp
+                                                    ),
+                                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                                    keyboardActions = KeyboardActions(
+                                                        onSearch = {
+                                                            focusManager.clearFocus(force = true)
+                                                            keyboardController?.hide()
+                                                        }
+                                                    ),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("directory_search_input")
                                                 )
+                                            }
+                                            if (viewModel.searchQuery.isNotEmpty()) {
+                                                IconButton(
+                                                    onClick = { viewModel.searchQuery = "" },
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .testTag("clear_search_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Close,
+                                                        contentDescription = "Clear Search",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
-                            }
-                        },
-                        bottomBar = {
-                            // Beautiful Floating Glassmorphic Bottom Navigation Capsule
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .navigationBarsPadding()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Row(
+                            },
+                            bottomBar = {
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(24.dp))
-                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.82f))
-                                        .border(
-                                            width = 1.dp,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                                            shape = RoundedCornerShape(24.dp)
-                                        )
-                                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.SpaceAround,
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .navigationBarsPadding()
                                 ) {
-                                    GlassyTabItem(
-                                        icon = Icons.Default.Home,
-                                        label = "Hub",
-                                        isSelected = viewModel.activeTab == 0,
-                                        onClick = { viewModel.activeTab = 0 }
-                                    )
-                                    GlassyTabItem(
-                                        icon = Icons.Default.Person,
-                                        label = "Directory",
-                                        isSelected = viewModel.activeTab == 1,
-                                        onClick = { viewModel.activeTab = 1 }
-                                    )
-                                    GlassyTabItem(
-                                        icon = Icons.Default.Refresh,
-                                        label = "Logs",
-                                        isSelected = viewModel.activeTab == 2,
-                                        onClick = { viewModel.activeTab = 2 }
-                                    )
-                                    GlassyTabItem(
-                                        icon = Icons.Default.Email,
-                                        label = "Chats",
-                                        isSelected = viewModel.activeTab == 3,
-                                        onClick = { viewModel.activeTab = 3 }
-                                    )
-                                    GlassyTabItem(
-                                        icon = Icons.Default.Settings,
-                                        label = "Control",
-                                        isSelected = viewModel.activeTab == 4,
-                                        onClick = { viewModel.activeTab = 4 }
-                                    )
+                                    if (!viewModel.isPremiumActive) {
+                                        AdBannerBar(
+                                            isPremiumActive = viewModel.isPremiumActive,
+                                            isVisible = viewModel.activeCall.state == "Idle" && !drawerState.isOpen && !isDialerVisible,
+                                            onUpgradeClick = { viewModel.navigateToScreen("PremiumCenter") },
+                                            modifier = Modifier.padding(top = 4.dp)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(24.dp))
+                                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f))
+                                            .border(
+                                                width = 1.dp,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                                                shape = RoundedCornerShape(24.dp)
+                                            )
+                                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceAround,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        GlassyTabItem(
+                                            icon = Icons.Default.Home,
+                                            label = "Hub",
+                                            isSelected = viewModel.activeTab == 0,
+                                            tag = "tab_hub",
+                                            onClick = {
+                                                viewModel.settingsCategory = null
+                                                viewModel.activeTab = 0
+                                            }
+                                        )
+                                        GlassyTabItem(
+                                            icon = Icons.Default.Person,
+                                            label = "Contacts",
+                                            isSelected = viewModel.activeTab == 1,
+                                            tag = "tab_contacts",
+                                            onClick = {
+                                                viewModel.settingsCategory = null
+                                                viewModel.activeTab = 1
+                                            }
+                                        )
+                                        GlassyTabItem(
+                                            icon = Icons.Default.History,
+                                            label = "Logs",
+                                            isSelected = viewModel.activeTab == 2,
+                                            tag = "tab_logs",
+                                            onClick = {
+                                                viewModel.settingsCategory = null
+                                                viewModel.activeTab = 2
+                                            }
+                                        )
+                                        GlassyTabItem(
+                                            icon = Icons.Default.AutoAwesome,
+                                            label = "Soon",
+                                            isSelected = viewModel.activeTab == 3,
+                                            tag = "tab_coming_soon",
+                                            onClick = {
+                                                viewModel.settingsCategory = null
+                                                viewModel.activeTab = 3
+                                            }
+                                        )
+                                        GlassyTabItem(
+                                            icon = Icons.Default.Settings,
+                                            label = "Settings",
+                                            isSelected = viewModel.activeTab == 4,
+                                            tag = "tab_settings",
+                                            onClick = {
+                                                if (viewModel.activeTab == 4) {
+                                                    viewModel.settingsCategory = null
+                                                }
+                                                viewModel.activeTab = 4
+                                            }
+                                        )
+                                    }
                                 }
                             }
-                        }
-                    ) { innerPadding ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(innerPadding)
-                        ) {
-                            when (viewModel.activeTab) {
-                                0 -> DashboardScreen(viewModel)
-                                1 -> ContactsScreen(viewModel)
-                                2 -> HistoryScreen(viewModel)
-                                3 -> ChatsScreen(viewModel)
-                                4 -> SettingsScreen(viewModel)
+                        },
+                            floatingActionButton = {
+                                if (viewModel.activeTab in 0..2 && !isDialerVisible) {
+                                    FloatingActionButton(
+                                        onClick = {
+                                            focusManager.clearFocus(force = true)
+                                            keyboardController?.hide()
+                                            viewModel.showDialerSheet = true
+                                        },
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .testTag("open_dialer_fab"),
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        shape = CircleShape,
+                                        elevation = FloatingActionButtonDefaults.elevation(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Phone,
+                                            contentDescription = "Open Phone Dialer",
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        ) { innerPadding ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding)
+                            ) {
+                                when (viewModel.activeTab) {
+                                    0 -> DashboardScreen(viewModel)
+                                    1 -> ContactsScreen(viewModel)
+                                    2 -> HistoryScreen(viewModel)
+                                    3 -> ComingSoonScreen(viewModel)
+                                    4 -> SettingsScreen(viewModel)
+                                }
                             }
                         }
                     }
                 }
-            }
-                "Settings" -> {
-                    SettingsScreen(viewModel)
-                }
-                "PremiumCenter" -> {
-                    PremiumCenterScreen(viewModel)
-                }
-                "About" -> {
-                    AboutScreen(viewModel)
-                }
-                "SipDiagnostics" -> {
-                    SipDiagnosticsScreen(
-                        viewModel = viewModel,
-                        onBack = { viewModel.currentScreen = "Main" }
-                    )
-                }
-                "TestConsole" -> {
-                    TestConsoleScreen(viewModel)
-                }
-                "AcdWallboard" -> {
-                    AcdQueueScreen(viewModel)
-                }
-                "RepoHub" -> {
-                    TelephonyRepoHubScreen(viewModel)
-                }
+                "Settings" -> SettingsScreen(viewModel)
+                "PremiumCenter" -> PremiumCenterScreen(viewModel)
+                "About" -> AboutScreen(viewModel)
+                "SipDiagnostics" -> SipDiagnosticsScreen(
+                    viewModel = viewModel,
+                    onBack = { viewModel.navigateBack() }
+                )
+                "TestConsole" -> TestConsoleScreen(viewModel)
+                "AcdWallboard" -> AcdQueueScreen(viewModel)
+                "RepoHub" -> TelephonyRepoHubScreen(viewModel)
+                "ChatsPreview" -> ChatsScreen(viewModel)
             }
         }
 
-        // PBX Config File & Repository Import Dialog
         if (viewModel.showPbxImportDialog) {
             PbxImportDialog(
                 viewModel = viewModel,
@@ -313,7 +531,6 @@ fun AeroSipApp(
             )
         }
 
-        // ICTPBX Auto-Provisioning Dialog
         if (viewModel.showIctPbxDialog) {
             IctPbxProvisioningDialog(
                 viewModel = viewModel,
@@ -321,35 +538,16 @@ fun AeroSipApp(
             )
         }
 
-        // Retractable sliding input panel layout (stays global)
         SlidingDialerSheet(
             viewModel = viewModel,
-            isVisible = showDialerSheet,
-            onDismiss = { showDialerSheet = false }
+            isVisible = isDialerVisible,
+            onDismiss = {
+                viewModel.showDialerSheet = false
+            }
         )
 
-        // Overlap Incoming/Outgoing VoIP Simulators Screen
         CallOverlayScreen(viewModel = viewModel)
 
-        // Alert: Evaluation window has finished
-        if (viewModel.showExpiredAlert) {
-            AlertDialog(
-                onDismissRequest = { viewModel.showExpiredAlert = false },
-                confirmButton = {
-                    TextButton(onClick = { viewModel.showExpiredAlert = false }) {
-                        Text("OK", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                    }
-                },
-                title = {
-                    Text("45-Minute Trial Expired", fontWeight = FontWeight.Bold)
-                },
-                text = {
-                    Text("Your professional testing accounts 4 to 10 have been automatically unregistered as the evaluation period has concluded. Standard primary devices 1 to 3 remain fully active.")
-                }
-            )
-        }
-
-        // Premium Features Video Unlock Confirmation Prompt
         if (viewModel.showUnlockPromptDialog) {
             AlertDialog(
                 onDismissRequest = { viewModel.showUnlockPromptDialog = false },
@@ -362,13 +560,13 @@ fun AeroSipApp(
                             modifier = Modifier.size(24.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Unlock Professional Specs", fontWeight = FontWeight.ExtraBold)
+                        Text("Multi-Line Evaluation", fontWeight = FontWeight.ExtraBold)
                     }
                 },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = "Enable all 10 high-performance SIP, IAX, and XMPP registered devices simultaneously for 45 minutes by watching a quick sponsor video.",
+                            text = "Start a 45-minute multi-line session to test up to 10 concurrent SIP and WSS lines, or upgrade in the Licensing Center for permanent access.",
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Surface(
@@ -388,7 +586,7 @@ fun AeroSipApp(
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    text = "Timer resets back to 45 minutes upon completion of the sponsor video stream.",
+                                    text = "Lines 4–10 remain active for 45 minutes during each evaluation session.",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.primary
@@ -401,610 +599,161 @@ fun AeroSipApp(
                     Button(
                         onClick = {
                             viewModel.showUnlockPromptDialog = false
-                            viewModel.startAdMockSequence()
+                            viewModel.activateEvaluationPass()
                         },
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("start_evaluation_pass_button")
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Watch Video", fontWeight = FontWeight.Bold)
-                        }
+                        Text(
+                            text = "Start 45m Pass",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { viewModel.showUnlockPromptDialog = false }) {
-                        Text("Cancel", fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(
+                            onClick = {
+                                viewModel.showUnlockPromptDialog = false
+                                viewModel.navigateToScreen("PremiumCenter")
+                            },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text("Go Pro", fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        TextButton(
+                            onClick = { viewModel.showUnlockPromptDialog = false },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text("Cancel", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
                     }
                 },
                 shape = RoundedCornerShape(20.dp)
             )
         }
 
-        // Strict Ad-Blocker/Proxy Detection Dialog
-        if (viewModel.showAdBlockerWarning) {
-            var verifyingAdBlock by remember { mutableStateOf(false) }
-            var verificationFailedMsg by remember { mutableStateOf<String?>(null) }
-            val coroutineScope = rememberCoroutineScope()
-
-            AlertDialog(
-                onDismissRequest = {}, // strict policy - force interaction
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            verifyingAdBlock = true
-                            verificationFailedMsg = null
-                            coroutineScope.launch {
-                                delay(1200) // Simulated secure host verification
-                                val verified = viewModel.verifyAdBlockerDisabled()
-                                verifyingAdBlock = false
-                                if (!verified) {
-                                    verificationFailedMsg = "Host verification failed! One or more critical endpoints are still unreachable. Please disable your adblocker/firewall or use local DNS servers."
-                                }
-                            }
-                        },
-                        enabled = !verifyingAdBlock,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = Color.White
-                        ),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        if (verifyingAdBlock) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                color = Color.White,
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Verifying...")
-                        } else {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Retry DNS Diagnostic", fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = {
-                            viewModel.showAdBlockerWarning = false
-                        }
-                    ) {
-                        Text("Bypass (Demo Mode)", color = MaterialTheme.colorScheme.error.copy(alpha = 0.6f), fontWeight = FontWeight.SemiBold)
-                    }
-                },
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .background(MaterialTheme.colorScheme.error.copy(alpha = 0.12f), shape = CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Warning,
-                                contentDescription = "Adblocker Detected",
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = "Sponsor Shield Warning",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                            Text(
-                                text = "Secure DNS Network Verification",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                },
-                text = {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = "To offer robust SIP registers 100% free of licensing fees, AeroSIP loads decentralized sponsor frames. We detected a custom DNS or active adblocker filter blocking these endpoints:",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-
-                        // Diagnostics Card
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                            ),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                            shape = RoundedCornerShape(16.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text(
-                                    text = "INTELLIGENT DIAGNOSTIC METRICS",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    letterSpacing = 0.8.sp
-                                )
-
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-
-                                // AdMob row
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Icon(Icons.Default.Star, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                                        Column {
-                                            Text(
-                                                text = "AdMob Service",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = "pagead2.googlesyndication.com",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                fontSize = 11.sp
-                                            )
-                                        }
-                                    }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .background(
-                                                    color = if (viewModel.isAdMobBlocked) MaterialTheme.colorScheme.error else Color(0xFF4CAF50),
-                                                    shape = CircleShape
-                                                )
-                                        )
-                                        Text(
-                                            text = if (viewModel.isAdMobBlocked) "BLOCKED" else "ONLINE",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (viewModel.isAdMobBlocked) MaterialTheme.colorScheme.error else Color(0xFF4CAF50)
-                                        )
-                                    }
-                                }
-
-                                // Adsterra row
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Icon(Icons.Default.Refresh, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
-                                        Column {
-                                            Text(
-                                                text = "Adsterra Backup",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = "adsterra.com",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                fontSize = 11.sp
-                                            )
-                                        }
-                                    }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .background(
-                                                    color = if (viewModel.isAdsterraBlocked) MaterialTheme.colorScheme.error else Color(0xFF4CAF50),
-                                                    shape = CircleShape
-                                                )
-                                        )
-                                        Text(
-                                            text = if (viewModel.isAdsterraBlocked) "BLOCKED" else "ONLINE",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (viewModel.isAdsterraBlocked) MaterialTheme.colorScheme.error else Color(0xFF4CAF50)
-                                        )
-                                    }
-                                }
-
-                                // A-Ads row
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Icon(Icons.Default.Share, null, tint = Color(0xFF4CAF50), modifier = Modifier.size(16.dp))
-                                        Column {
-                                            Text(
-                                                text = "A-Ads Network",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = "a-ads.com",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                fontSize = 11.sp
-                                            )
-                                        }
-                                    }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .background(
-                                                    color = if (viewModel.isAAdsBlocked) MaterialTheme.colorScheme.error else Color(0xFF4CAF50),
-                                                    shape = CircleShape
-                                                )
-                                        )
-                                        Text(
-                                            text = if (viewModel.isAAdsBlocked) "BLOCKED" else "ONLINE",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (viewModel.isAAdsBlocked) MaterialTheme.colorScheme.error else Color(0xFF4CAF50)
-                                        )
-                                    }
-                                }
-
-                                // Bowlsharp row
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Icon(Icons.Default.Settings, null, tint = Color(0xFF9C27B0), modifier = Modifier.size(16.dp))
-                                        Column {
-                                            Text(
-                                                text = "Bowlsharp Shield",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = "bowlsharp.com",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                fontSize = 11.sp
-                                            )
-                                        }
-                                    }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .background(
-                                                    color = if (viewModel.isBowlsharpBlocked) MaterialTheme.colorScheme.error else Color(0xFF4CAF50),
-                                                    shape = CircleShape
-                                                )
-                                        )
-                                        Text(
-                                            text = if (viewModel.isBowlsharpBlocked) "BLOCKED" else "ONLINE",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (viewModel.isBowlsharpBlocked) MaterialTheme.colorScheme.error else Color(0xFF4CAF50)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Text(
-                            text = "💡 Network Info: Whitelisting pagead2.googlesyndication.com, adsterra.com, a-ads.com, and bowlsharp.com in your AdGuard, Pi-hole, or local firewall allows full secure VoIP registers instantly.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        verificationFailedMsg?.let { msg ->
-                            Card(
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.2f)
-                                ),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text(
-                                    text = msg,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(10.dp)
-                                )
-                            }
-                        }
-                    }
-                },
-                shape = RoundedCornerShape(24.dp)
-            )
+        if (viewModel.showPrivacyDialog) {
+            PrivacyPolicyAndTermsDialog(onDismiss = { viewModel.showPrivacyDialog = false })
         }
     }
 }
 
 @Composable
 fun GlassyTabItem(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     isSelected: Boolean,
+    tag: String = "",
     onClick: () -> Unit
 ) {
     val activeColor = MaterialTheme.colorScheme.primary
-    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-    
+    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(16.dp))
             .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .let { if (tag.isNotEmpty()) it.testTag(tag) else it }
     ) {
         Box(
             modifier = Modifier
                 .clip(CircleShape)
-                .background(if (isSelected) activeColor.copy(alpha = 0.08f) else Color.Transparent)
-                .padding(6.dp),
+                .background(if (isSelected) activeColor.copy(alpha = 0.1f) else Color.Transparent)
+                .padding(5.dp),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (isSelected) activeColor else inactiveColor,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(20.dp)
             )
         }
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,
             fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
             color = if (isSelected) activeColor else inactiveColor
         )
     }
 }
 
-enum class AdProvider {
-    AdMob,
-    Adsterra,
-    AAds,
-    Blocked
-}
-
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun AdScriptLoaderWebView(adId: String, provider: String, onBlockDetected: () -> Unit) {
-    val coroutineScope = rememberCoroutineScope()
-    AndroidView(
-        factory = { ctx ->
-            WebView(ctx).apply {
-                setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                visibility = android.view.View.GONE
-                
-                addJavascriptInterface(object {
-                    @android.webkit.JavascriptInterface
-                    fun onAdBlockDetected() {
-                        coroutineScope.launch {
-                            onBlockDetected()
-                        }
-                    }
-                }, "AndroidInterface")
-                
-                val htmlContent = """
-                    <!DOCTYPE html>
-                    <html>
-                    <head>
-                        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                        <!-- Anti-adblock script from user -->
-                        <script src="https://bowlsharp.com/16/00/f1/1600f1d88d665eca28ecf5490bf664e2.js" onerror="if(window.AndroidInterface){window.AndroidInterface.onAdBlockDetected();}"></script>
-                        
-                        <!-- Standard AdMob anti-adblock / recovery scripts -->
-                        <script src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js" onerror="if(window.AndroidInterface){window.AndroidInterface.onAdBlockDetected();}"></script>
-                        
-                        <script>
-                            window.onAdBlockError = function() {
-                                console.log("Adblocker detected on script load error!");
-                                if (window.AndroidInterface) {
-                                    window.AndroidInterface.onAdBlockDetected();
-                                }
-                            };
-                            
-                            (function() {
-                                var testAd = document.createElement('div');
-                                testAd.innerHTML = '&nbsp;';
-                                testAd.className = 'adsbygoogle ad-placement banner-ads';
-                                testAd.style.position = 'absolute';
-                                testAd.style.left = '-999px';
-                                testAd.style.height = '1px';
-                                document.body.appendChild(testAd);
-                                window.setTimeout(function() {
-                                    if (testAd.offsetHeight === 0) {
-                                        if (window.AndroidInterface) {
-                                            window.AndroidInterface.onAdBlockDetected();
-                                        }
-                                    }
-                                    testAd.remove();
-                                }, 300);
-                            })();
-                        </script>
-                    </head>
-                    <body>
-                        <div id="ad-unit-$adId">Loaded ${'$'}provider active sponsor node.</div>
-                    </body>
-                    </html>
-                """.trimIndent()
-                
-                loadDataWithBaseURL("https://pagead2.googlesyndication.com", htmlContent, "text/html", "UTF-8", null)
+fun PrivacyPolicyAndTermsDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.VerifiedUser, null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Privacy & Terms", fontWeight = FontWeight.Bold)
             }
         },
-        modifier = Modifier.size(1.dp)
-    )
-}
-
-@Composable
-fun StripAd(adId: String, viewModel: MainViewModel, modifier: Modifier = Modifier) {
-    // Determine the active provider in the requested backup order:
-    // 1. AdMob (if not blocked)
-    // 2. Adsterra (if AdMob is blocked but Adsterra is not)
-    // 3. AAds (if both are blocked but AAds is not)
-    // 4. Blocked (if all are blocked)
-    val activeProvider = when {
-        !viewModel.isAdMobBlocked -> AdProvider.AdMob
-        !viewModel.isAdsterraBlocked -> AdProvider.Adsterra
-        !viewModel.isAAdsBlocked -> AdProvider.AAds
-        else -> AdProvider.Blocked
-    }
-
-    val sponsorName = when (activeProvider) {
-        AdProvider.AdMob -> {
-            when (adId) {
-                "ad_dialer" -> "Google Cloud VoIP Trunks [AdMob]"
-                "ad_dashboard" -> "Gemini Voice Summarizer [AdMob]"
-                else -> "AeroSIP Premium Encryption [AdMob]"
-            }
-        }
-        AdProvider.Adsterra -> {
-            when (adId) {
-                "ad_dialer" -> "Adsterra Direct Premium Traffic [Adsterra Backup]"
-                "ad_dashboard" -> "Mega VPN & Shield Tunnel [Adsterra Backup]"
-                else -> "AeroSIP Encryption Plus [Adsterra Backup]"
-            }
-        }
-        AdProvider.AAds -> {
-            when (adId) {
-                "ad_dialer" -> "A-Ads Bitcoin Decentralized VoIP [A-Ads Backup]"
-                "ad_dashboard" -> "Satoshi Anonymous Routing [A-Ads Backup]"
-                else -> "Ledger Nano Key Vault [A-Ads Backup]"
-            }
-        }
-        AdProvider.Blocked -> "Sponsor Connection Blocked!"
-    }
-
-    val sponsorText = when (activeProvider) {
-        AdProvider.AdMob -> {
-            when (adId) {
-                "ad_dialer" -> "Deploy high-quality SIP trunks globally with Google Cloud."
-                "ad_dashboard" -> "Instantly summarize voice records using Gemini models."
-                else -> "Secure communications via TLS/SRTP proxy. Tap to upgrade!"
-            }
-        }
-        AdProvider.Adsterra -> {
-            when (adId) {
-                "ad_dialer" -> "Monetize and boost SIP traffic with worldwide Adsterra CPM banners."
-                "ad_dashboard" -> "Encrypt your network requests and bypass local ISP throttles."
-                else -> "High-speed voice pipelines with custom TLS handshakes."
-            }
-        }
-        AdProvider.AAds -> {
-            when (adId) {
-                "ad_dialer" -> "Privacy-first network ads serving decentralized Web3 nodes."
-                "ad_dashboard" -> "Securely route calls anonymously. Support open source!"
-                else -> "Secure your SIP registration credentials in a cold hardware vault."
-            }
-        }
-        AdProvider.Blocked -> "A local firewall or adblocker was detected. Whitelist AeroSIP to restore SIP connectivity."
-    }
-
-    // Always load the background WebView with anti-adblock scripts to run the JS checks
-    AdScriptLoaderWebView(
-        adId = adId,
-        provider = activeProvider.name,
-        onBlockDetected = {
-            viewModel.showAdBlockerWarning = true
-        }
-    )
-
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (activeProvider == AdProvider.Blocked) {
-                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
-            } else {
-                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.22f)
-            }
-        ),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (activeProvider == AdProvider.Blocked) {
-                MaterialTheme.colorScheme.error.copy(alpha = 0.3f)
-            } else {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-            }
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // "Ad" badge
-            Surface(
-                color = if (activeProvider == AdProvider.Blocked) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.primary
-                },
-                shape = RoundedCornerShape(4.dp),
-                modifier = Modifier.padding(end = 8.dp)
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = when (activeProvider) {
-                        AdProvider.AdMob -> "SPONSOR (ADMOB)"
-                        AdProvider.Adsterra -> "SPONSOR (ADSTERRA)"
-                        AdProvider.AAds -> "SPONSOR (A-ADS)"
-                        AdProvider.Blocked -> "BLOCKED"
-                    },
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.Black,
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                )
-            }
-            
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = sponsorName,
-                    style = MaterialTheme.typography.labelMedium,
+                    text = "Local Data & Credentials",
                     fontWeight = FontWeight.Bold,
-                    color = if (activeProvider == AdProvider.Blocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                    fontSize = 11.sp
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = sponsorText,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                    text = "AeroSIP Softphone stores your SIP/WSS account profiles, call history, audio/video preferences, and recordings exclusively on your device. Signaling credentials are transmitted only to the SIP, TLS, or WebSocket server you explicitly configure.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    text = "Hardware Permissions",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "Microphone, Bluetooth, Camera (when video calling is enabled), and Notification permissions are used solely to place, receive, and manage active VoIP calls.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    text = "Subscriptions",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "Pro subscriptions are processed and managed directly through Google Play Billing.",
+                    style = MaterialTheme.typography.bodySmall
                 )
             }
-        }
-    }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("privacy_close_button")
+            ) {
+                Text("Close", maxLines = 1)
+            }
+        },
+        shape = RoundedCornerShape(20.dp)
+    )
 }

@@ -28,7 +28,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 
 /**
  * A highly polished, bespoke AeroSIP Logo drawn dynamically using Canvas.
@@ -204,21 +203,16 @@ fun SplashScreen(
     modifier: Modifier = Modifier,
     onAnimationFinished: () -> Unit
 ) {
-    var startProgress by remember { mutableStateOf(false) }
-    var currentProgress by remember { mutableStateOf(0f) }
+    val progressAnim = remember { Animatable(0f) }
 
     LaunchedEffect(Unit) {
-        startProgress = true
-        // Animate progression smoothly over 1.9 seconds
-        val duration = 1900
-        val intervals = 40
-        val step = 1f / intervals
-        for (i in 1..intervals) {
-            delay((duration / intervals).toLong())
-            currentProgress = i * step
-        }
+        progressAnim.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 1450, easing = FastOutSlowInEasing)
+        )
         onAnimationFinished()
     }
+    val currentProgress = progressAnim.value
 
     Box(
         modifier = modifier
@@ -321,9 +315,9 @@ fun SplashScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     val statusMsg = when {
-                        currentProgress < 0.35f -> "Initializing SIP core daemon..."
-                        currentProgress < 0.70f -> "Loading SQLite secure state database..."
-                        else -> "Checking secure DNS whitelists..."
+                        currentProgress < 0.35f -> "Initializing SIP signaling engine..."
+                        currentProgress < 0.70f -> "Loading encrypted local profiles..."
+                        else -> "Preparing audio & network transport..."
                     }
                     Text(
                         text = statusMsg,

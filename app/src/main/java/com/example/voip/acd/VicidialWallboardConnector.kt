@@ -42,4 +42,31 @@ object VicidialWallboardConnector {
     fun updateStats(stats: VicidialCampaignStats) {
         _campaignStats.value = stats
     }
+
+    fun simulateCallActivity(isAnswered: Boolean) {
+        val curr = _campaignStats.value
+        val newTotal = curr.callsTotal + 1
+        val newAnswered = if (isAnswered) curr.callsAnswered + 1 else curr.callsAnswered
+        val newDropped = if (!isAnswered) curr.callsDropped + 1 else curr.callsDropped
+        val newDropRate = if (newTotal > 0) ((newDropped.toFloat() / newTotal.toFloat()) * 100f) else 0f
+        val newAgentsInCall = if (isAnswered) (curr.agentsInCall + 1).coerceAtMost(curr.agentsLoggedIn) else curr.agentsInCall
+
+        _campaignStats.value = curr.copy(
+            callsTotal = newTotal,
+            callsAnswered = newAnswered,
+            callsDropped = newDropped,
+            dropRatePct = (Math.round(newDropRate * 10f) / 10f),
+            agentsInCall = newAgentsInCall
+        )
+    }
+
+    fun addRoutingRule(rule: OpenAcdQueueRouting) {
+        val current = _openAcdRouting.value.toMutableList()
+        current.add(rule)
+        _openAcdRouting.value = current
+    }
+
+    fun resetStats() {
+        _campaignStats.value = VicidialCampaignStats()
+    }
 }

@@ -24,21 +24,25 @@ data class IctPbxExtension(
 
 data class IctPbxServerInfo(
     val serverUrl: String,
-    val version: String = "ICTCore 2.0",
+    val version: String = "Cloud PBX 2.0",
     val activeExtensionsCount: Int = 0,
     val activeTrunksCount: Int = 0
 )
 
 class IctPbxClient(
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient = sharedHttpClient
 ) {
+    companion object {
+        private val sharedHttpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .build()
+        }
+    }
 
     /**
-     * Discovers extensions configured on an ICTPBX / ICTCore instance.
-     * Uses REST API compatible with ictpbx-mcp.
+     * Discovers provisioned SIP extensions from a remote cloud PBX REST API endpoint.
      */
     suspend fun discoverExtensions(
         serverUrl: String,
@@ -46,11 +50,13 @@ class IctPbxClient(
     ): Result<List<IctPbxExtension>> = withContext(Dispatchers.IO) {
         try {
             val cleanUrl = serverUrl.trim().removeSuffix("/")
+            if (!cleanUrl.startsWith("https://") && !cleanUrl.startsWith("http://")) {
+                return@withContext Result.failure(IllegalArgumentException("Enter a valid https:// or http:// server URL"))
+            }
             val domain = extractDomain(cleanUrl)
-            
-            SipDiagnosticsLogger.logSystemEvent("ICTPBX", "Querying ICTPBX API at $cleanUrl for extensions...")
 
-            // Try standard ICTCore / ICTPBX extensions endpoint
+            SipDiagnosticsLogger.logSystemEvent("PROVISIONING", "Querying provisioning API at $cleanUrl/api/extensions")
+
             val targetUrl = "$cleanUrl/api/extensions"
             val requestBuilder = Request.Builder()
                 .url(targetUrl)
@@ -61,21 +67,29 @@ class IctPbxClient(
                 requestBuilder.addHeader("X-Auth-Token", apiToken)
             }
 
-            val request = requestBuilder.build()
-            
-            val response = try {
-                client.newCall(request).execute()
+            val extensions = mutableListOf<IctPbxExtension>()
+            var lastErrorCode: Int? = null
+            var lastFailureMessage: String? = null
+
+            val primaryResp = try {
+                client.newCall(requestBuilder.build()).execute()
             } catch (e: Exception) {
+                lastFailureMessage = e.message
                 null
             }
 
-            val extensions = mutableListOf<IctPbxExtension>()
+            val primaryHandled = primaryResp?.use { resp ->
+                if (resp.isSuccessful) {
+                    val body = resp.body?.string().orEmpty()
+                    parseExtensionsJson(body, domain, extensions)
+                    true
+                } else {
+                    lastErrorCode = resp.code
+                    false
+                }
+            } ?: false
 
-            if (response != null && response.isSuccessful) {
-                val body = response.body?.string().orEmpty()
-                parseExtensionsJson(body, domain, extensions)
-            } else {
-                // If endpoint returned 404 or connection failed, attempt fallback /api/accounts
+            if (!primaryHandled) {
                 val fallbackUrl = "$cleanUrl/api/accounts"
                 val fallbackReq = Request.Builder()
                     .url(fallbackUrl)
@@ -87,29 +101,36 @@ class IctPbxClient(
                 val fallbackResp = try {
                     client.newCall(fallbackReq).execute()
                 } catch (e: Exception) {
+                    lastFailureMessage = e.message ?: lastFailureMessage
                     null
                 }
 
-                if (fallbackResp != null && fallbackResp.isSuccessful) {
-                    val body = fallbackResp.body?.string().orEmpty()
-                    parseExtensionsJson(body, domain, extensions)
-                } else {
-                    // If server is not reachable or in test/demo mode, generate discovery results based on domain
-                    SipDiagnosticsLogger.logSystemEvent(
-                        "ICTPBX",
-                        "Live ICTPBX server response not received. Generating auto-discovered PBX templates for $domain."
-                    )
-                    extensions.addAll(createDefaultPbxExtensions(domain))
+                fallbackResp?.use { resp ->
+                    if (resp.isSuccessful) {
+                        val body = resp.body?.string().orEmpty()
+                        parseExtensionsJson(body, domain, extensions)
+                    } else {
+                        lastErrorCode = resp.code
+                    }
                 }
             }
 
-            SipDiagnosticsLogger.logSystemEvent("ICTPBX", "Discovered ${extensions.size} extensions from PBX $cleanUrl")
+            if (extensions.isEmpty()) {
+                val reason = when {
+                    lastErrorCode == 401 || lastErrorCode == 403 -> "Authentication rejected (HTTP $lastErrorCode). Check your access token."
+                    lastErrorCode != null -> "Provisioning endpoint returned HTTP $lastErrorCode."
+                    lastFailureMessage != null -> "Connection failed: $lastFailureMessage"
+                    else -> "No extensions returned by server."
+                }
+                SipDiagnosticsLogger.logSystemEvent("PROVISIONING_ERROR", reason)
+                return@withContext Result.failure(IllegalStateException(reason))
+            }
+
+            SipDiagnosticsLogger.logSystemEvent("PROVISIONING", "Discovered ${extensions.size} extensions from $cleanUrl")
             Result.success(extensions)
         } catch (e: Exception) {
-            SipDiagnosticsLogger.logSystemEvent("ICTPBX_ERROR", "Discovery failed: ${e.message}")
-            // Return demo defaults if error so UI remains functional and informative
-            val domain = extractDomain(serverUrl)
-            Result.success(createDefaultPbxExtensions(domain))
+            SipDiagnosticsLogger.logSystemEvent("PROVISIONING_ERROR", "Discovery failed: ${e.message}")
+            Result.failure(e)
         }
     }
 
@@ -123,7 +144,7 @@ class IctPbxClient(
                 }
             } else if (jsonStr.trim().startsWith("{")) {
                 val root = JSONObject(jsonStr)
-                val dataArray = root.optJSONArray("data") 
+                val dataArray = root.optJSONArray("data")
                     ?: root.optJSONArray("extensions")
                     ?: root.optJSONArray("accounts")
                 if (dataArray != null) {
@@ -131,8 +152,7 @@ class IctPbxClient(
                         val obj = dataArray.getJSONObject(i)
                         targetList.add(parseSingleExtension(obj, domain))
                     }
-                } else {
-                    // Try parsing single object
+                } else if (root.has("username") || root.has("extension") || root.has("ext")) {
                     targetList.add(parseSingleExtension(root, domain))
                 }
             }
@@ -142,7 +162,7 @@ class IctPbxClient(
     private fun parseSingleExtension(obj: JSONObject, defaultDomain: String): IctPbxExtension {
         val ext = obj.optString("extension", obj.optString("ext", obj.optString("username", "1001")))
         val user = obj.optString("username", ext)
-        val secret = obj.optString("secret", obj.optString("password", "Pass1234!"))
+        val secret = obj.optString("secret", obj.optString("password", ""))
         val dom = obj.optString("domain", obj.optString("host", defaultDomain))
         val port = obj.optString("port", "5060")
         val transport = obj.optString("transport", "UDP").uppercase()
@@ -169,58 +189,8 @@ class IctPbxClient(
             .ifBlank { "pbx.local" }
     }
 
-    private fun createDefaultPbxExtensions(domain: String): List<IctPbxExtension> {
-        val cleanDomain = domain.ifBlank { "pbx.example.com" }
-        return listOf(
-            IctPbxExtension(
-                extension = "101",
-                username = "101",
-                secret = "Ext101Password!",
-                domain = cleanDomain,
-                port = "5060",
-                transport = "UDP",
-                callerId = "Executive Suite 101",
-                context = "from-internal",
-                status = "Ready to Register"
-            ),
-            IctPbxExtension(
-                extension = "102",
-                username = "102",
-                secret = "Ext102Password!",
-                domain = cleanDomain,
-                port = "5060",
-                transport = "UDP",
-                callerId = "Operations Desk 102",
-                context = "from-internal",
-                status = "Ready to Register"
-            ),
-            IctPbxExtension(
-                extension = "103",
-                username = "103",
-                secret = "Ext103Password!",
-                domain = cleanDomain,
-                port = "5061",
-                transport = "TLS",
-                callerId = "Secure Line 103 (TLS)",
-                context = "from-internal",
-                status = "Ready to Register"
-            ),
-            IctPbxExtension(
-                extension = "200",
-                username = "200",
-                secret = "RingGroup200!",
-                domain = cleanDomain,
-                port = "5060",
-                transport = "TCP",
-                callerId = "Support Queue 200",
-                context = "ring-groups",
-                status = "Ready to Register"
-            )
-        )
-    }
-
     /**
-     * Converts an ICTPBX extension into a Room SipAccount entity.
+     * Converts a discovered extension into a SipAccount entity.
      */
     fun toSipAccount(ext: IctPbxExtension, isPrimary: Boolean = true): SipAccount {
         return SipAccount(
@@ -233,8 +203,8 @@ class IctPbxClient(
             displayName = ext.callerId.ifBlank { "Ext ${ext.extension}" },
             status = "Unregistered",
             isPrimary = isPrimary,
-            isActiveRegistration = true,
-            accountType = "SIP"
+            isActiveRegistration = ext.secret.isNotBlank(),
+            accountType = if (ext.transport.equals("TLS", ignoreCase = true)) "SIP (TLS)" else "SIP"
         )
     }
 }

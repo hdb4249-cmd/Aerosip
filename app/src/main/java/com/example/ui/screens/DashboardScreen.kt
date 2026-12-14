@@ -5,8 +5,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,265 +20,479 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.SipAccount
 import com.example.ui.MainViewModel
-import com.example.ui.StripAd
-import kotlinx.coroutines.launch
+import com.example.ui.theme.AeroMonoFontFamily
+import java.util.Locale
 
 @Composable
 fun DashboardScreen(
     viewModel: MainViewModel,
     modifier: Modifier = Modifier
 ) {
-    val accountsList by viewModel.accounts.collectAsState()
-    val activeCallLogs by viewModel.callLogs.collectAsState()
+    val accountsList by viewModel.accounts.collectAsStateWithLifecycle()
+    val activeCallLogs by viewModel.callLogs.collectAsStateWithLifecycle()
+    val safePlaceCall = com.example.ui.components.rememberSafeCallLauncher(viewModel)
     
     val activeRegistrations = remember(accountsList) { accountsList.filter { it.status == "Registered" } }
-    val isAnyLineActive = activeRegistrations.isNotEmpty()
-    
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        // Section 1: Glassy System Connectivity Summary Widget
-        SystemStatusWidget(viewModel, activeRegistrations.firstOrNull())
+    val primaryAccounts = remember(accountsList) { accountsList.filter { it.isPrimary } }
+    val evaluationAccounts = remember(accountsList) { accountsList.filter { !it.isPrimary } }
 
-        // Quick Telephony & Diagnostics Actions
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable { viewModel.showIctPbxDialog = true },
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CloudDownload,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            text = "ICTPBX Sync",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Text(
-                            text = "Auto-discover",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                        )
-                    }
-                }
-            }
+    var showAddAccountDialog by remember { mutableStateOf(false) }
+    var editingAccount by remember { mutableStateOf<SipAccount?>(null) }
+    var newAccountIsPrimary by remember { mutableStateOf(true) }
 
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable { viewModel.currentScreen = "SipDiagnostics" },
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.secondary),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.BugReport,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            text = "SIP Packets",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                        Text(
-                            text = "Live diagnostics",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Quick Test Suite Banner
-        Surface(
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .clickable { viewModel.currentScreen = "TestConsole" },
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.3f))
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // Section 1: Glassy System Connectivity Summary Widget
+            SystemStatusWidget(viewModel, activeRegistrations.firstOrNull())
+
+            // Quick Working Telephony & Alert Actions
             Row(
-                modifier = Modifier.padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.tertiary),
-                        contentAlignment = Alignment.Center
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 68.dp)
+                        .testTag("dashboard_cloud_provision_card")
+                        .clickable { viewModel.showIctPbxDialog = true },
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Science,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onTertiary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = "Automated VoIP Test Suite",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer
-                        )
-                        Text(
-                            text = "Sequential matrix & protocol verification",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.8f)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CloudDownload,
+                                contentDescription = "Cloud Provision",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Cloud Provision",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = "Auto-discover PBX",
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                            )
+                        }
                     }
                 }
-                Icon(
-                    imageVector = Icons.Default.PlayCircle,
-                    contentDescription = "Open Test Suite",
-                    tint = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.size(24.dp)
-                )
+
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 68.dp)
+                        .testTag("dashboard_sip_packets_card")
+                        .clickable { viewModel.openSipDiagnosticsWithQuota() },
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.secondary),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.BugReport,
+                                contentDescription = "SIP Packets",
+                                tint = MaterialTheme.colorScheme.onSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "SIP Packets",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Text(
+                                text = if (viewModel.isPremiumActive) "Unlimited trace" else "${viewModel.remainingFreeInspectorToday()}/${com.example.billing.FeatureTierCatalog.FREE_DAILY_INSPECTOR_LIMIT} free today",
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                            )
+                        }
+                    }
+                }
             }
-        }
+
+            // Row 2: SIP Config Import & Ringtone/Alerts shortcut
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 68.dp)
+                        .testTag("dashboard_import_config_card")
+                        .clickable { viewModel.showPbxImportDialog = true },
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF6366F1)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CloudSync,
+                                contentDescription = "Import Config",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Import Config",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "INI / XML import",
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 68.dp)
+                        .testTag("dashboard_ringtone_alerts_card")
+                        .clickable {
+                            viewModel.settingsCategory = "Ringtones"
+                            viewModel.navigateToTab(4)
+                        },
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF10B981)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.NotificationsActive,
+                                contentDescription = "Ringtones & Alerts",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Ringtones",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = viewModel.callNotificationMode,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Quick Multi-Device Controls Bar
+            if (accountsList.isNotEmpty()) {
+                val activeOutbound = viewModel.getPreferredOutboundAccount()
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "OUTBOUND DEVICE",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = activeOutbound?.name ?: "None Online",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = { viewModel.registerAllEligibleAccounts() },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("dashboard_register_all_button")
+                        ) {
+                            Text("Online All", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.unregisterAllAccounts() },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("dashboard_unregister_all_button")
+                        ) {
+                            Text("Offline All", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                }
+            }
 
         // Section 2: Quick Register Controller & Primary slots
-        Text(
-            text = "Primary Registers (Slots 1-3)",
-            fontWeight = FontWeight.Bold,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-
-        SipSlotsRow(
-            viewModel = viewModel,
-            accounts = accountsList.filter { it.isPrimary },
-            isPrimary = true
-        )
-
-        // Ad Strip (Ad 2 of 3)
-        StripAd(adId = "ad_dashboard", viewModel = viewModel)
-
-        // Section 3: Professional Evaluation Registers slots
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "Evaluation Bench (Slots 4-10)",
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            
-            if (viewModel.isEvaluationActive) {
-                val minutes = viewModel.evaluationTimeLeftSecs / 60
-                val seconds = viewModel.evaluationTimeLeftSecs % 60
-                val timerString = String.format("%02d:%02d", minutes, seconds)
-                
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = RoundedCornerShape(8.dp)
+            Column {
+                Text(
+                    text = "Primary Registers (Slots 1-3)",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "${primaryAccounts.size}/3 Registered Devices",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (primaryAccounts.isNotEmpty() && primaryAccounts.size < 3) {
+                FilledTonalButton(
+                    onClick = {
+                        newAccountIsPrimary = true
+                        showAddAccountDialog = true
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("add_primary_account_button")
                 ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "Evaluation ends: $timerString",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "Add Line",
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-            } else {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.clickable { viewModel.showUnlockPromptDialog = true }
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            }
+        }
+
+        SipSlotsListView(
+            viewModel = viewModel,
+            accounts = primaryAccounts,
+            isPrimary = true,
+            onEditAccountClick = { editingAccount = it },
+            onRegisterNewClick = {
+                newAccountIsPrimary = true
+                showAddAccountDialog = true
+            }
+        )
+
+        // Section 3: Extended Multi-Line Slots (4-10)
+        val isExtendedUnlocked = viewModel.isEvaluationActive || viewModel.isPremiumActive
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Extended Lines (Slots 4-10)",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "${evaluationAccounts.size}/7 Enterprise Extensions",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (viewModel.isEvaluationActive) {
+                    val minutes = viewModel.evaluationTimeLeftSecs / 60
+                    val seconds = viewModel.evaluationTimeLeftSecs % 60
+                    val timerString = String.format(Locale.US, "%02d:%02d", minutes, seconds)
+                    
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "Unlock (45m)",
+                            text = timerString,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                } else if (!viewModel.isPremiumActive) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("unlock_extended_pass_chip")
+                            .clickable { viewModel.showUnlockPromptDialog = true }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LockOpen,
+                                contentDescription = "Unlock 45m Pass",
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "45m Pass",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                    }
+                }
+
+                if (isExtendedUnlocked && evaluationAccounts.isNotEmpty() && evaluationAccounts.size < 7) {
+                    FilledTonalButton(
+                        onClick = {
+                            newAccountIsPrimary = false
+                            showAddAccountDialog = true
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("add_extended_account_button")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Add Line",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
         }
 
-        SipSlotsRow(
+        SipSlotsListView(
             viewModel = viewModel,
-            accounts = accountsList.filter { !it.isPrimary },
-            isPrimary = false
+            accounts = evaluationAccounts,
+            isPrimary = false,
+            onEditAccountClick = { editingAccount = it },
+            onRegisterNewClick = {
+                if (!viewModel.isEvaluationActive && !viewModel.isPremiumActive) {
+                    viewModel.showUnlockPromptDialog = true
+                } else {
+                    newAccountIsPrimary = false
+                    showAddAccountDialog = true
+                }
+            }
         )
 
         // Section 4: Live VoIP Diagnostic Utilities
@@ -298,15 +510,21 @@ fun DashboardScreen(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground
             )
-            Text(
-                text = "View All",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.clickable { 
-                    viewModel.activeTab = 2 // Move directly to logs/communicator screen
-                }
-            )
+            TextButton(
+                onClick = {
+                    viewModel.activeTab = 2 // Move directly to Call Logs tab
+                },
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("dashboard_view_all_history")
+            ) {
+                Text(
+                    text = "View All",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
         }
 
         if (activeCallLogs.isEmpty()) {
@@ -336,13 +554,21 @@ fun DashboardScreen(
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 activeCallLogs.take(3).forEach { log ->
-                    GlassyCard {
+                    GlassyCard(
+                        onClick = {
+                            viewModel.dialInput = log.phoneNumber
+                            viewModel.showDialerSheet = true
+                        }
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Box(
                                     modifier = Modifier
                                         .size(38.dp)
@@ -365,26 +591,32 @@ fun DashboardScreen(
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = log.contactName ?: log.phoneNumber,
+                                        text = log.contactName?.takeIf { it.isNotBlank() } ?: log.phoneNumber,
                                         fontWeight = FontWeight.Bold,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         text = if (log.durationSeconds > 0) "${log.durationSeconds}s duration" else "No answer",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
-                            IconButton(onClick = { viewModel.placeCall(log.phoneNumber) }) {
+                            IconButton(
+                                onClick = { safePlaceCall(log.phoneNumber) },
+                                modifier = Modifier.size(48.dp)
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.Phone,
                                     contentDescription = "Redial",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
@@ -392,25 +624,59 @@ fun DashboardScreen(
                 }
             }
         }
+        Spacer(modifier = Modifier.height(76.dp))
+    } // closes main Column
+} // closes Box
+
+    if (showAddAccountDialog) {
+        AccountWizardDialog(
+            accountToEdit = null,
+            onDismiss = { showAddAccountDialog = false },
+            onSave = { id, name, user, pass, dom, prt, trans, disp, isPri, accType ->
+                viewModel.saveAccount(id, name, user, pass, dom, prt, trans, disp, newAccountIsPrimary, accType)
+                showAddAccountDialog = false
+            },
+            primaryAccountsCount = primaryAccounts.size
+        )
+    }
+
+    if (editingAccount != null) {
+        AccountWizardDialog(
+            accountToEdit = editingAccount,
+            onDismiss = { editingAccount = null },
+            onSave = { id, name, user, pass, dom, prt, trans, disp, isPri, accType ->
+                viewModel.saveAccount(id, name, user, pass, dom, prt, trans, disp, isPri, accType)
+                editingAccount = null
+            },
+            primaryAccountsCount = primaryAccounts.size
+        )
     }
 }
 
 @Composable
 fun SystemStatusWidget(viewModel: MainViewModel, activeAccount: SipAccount?) {
-    val activeLineCount = viewModel.accounts.collectAsState().value.count { it.status == "Registered" }
-    
+    val activeLineCount = viewModel.accounts.collectAsStateWithLifecycle().value.count { it.status == "Registered" }
+
     val stateLabel = when {
         activeLineCount > 0 -> "AEROSIP SECURE: ACTIVE"
         else -> "COMPANION SYSTEM: STANDBY"
     }
-    
+
     val glowColor = if (activeLineCount > 0) {
-        MaterialTheme.colorScheme.primary
+        Color(0xFF10B981)
     } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
     }
 
-    GlassyCard(borderAlpha = 0.25f) {
+    GlassyCard(
+        borderAlpha = if (activeLineCount > 0) 0.3f else 0.16f,
+        onClick = if (activeLineCount == 0) {
+            {
+                viewModel.activeTab = 4
+                viewModel.settingsCategory = "Accounts"
+            }
+        } else null
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -432,34 +698,38 @@ fun SystemStatusWidget(viewModel: MainViewModel, activeAccount: SipAccount?) {
                         color = glowColor
                     )
                 }
-                
+
                 Spacer(modifier = Modifier.height(6.dp))
-                
+
                 Text(
                     text = if (activeAccount != null) {
                         "${activeAccount.username}@${activeAccount.domain}"
                     } else {
-                        "No lines actively configured. Setup accounts inside control panel settings."
+                        "No active SIP line yet"
                     },
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 18.sp,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = AeroMonoFontFamily,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                
+
                 Spacer(modifier = Modifier.height(4.dp))
-                
+
                 Text(
-                    text = if (activeAccount != null) "Active registration binding on local client: Port " + activeAccount.port else "Ready for registration bind over SIP/VoIP client protocol",
+                    text = if (activeAccount != null) {
+                        "Active on Port ${activeAccount.port} (${activeAccount.transport}) • Background Keep-Alive Active"
+                    } else {
+                        "Tap to configure or toggle a SIP line below to go live"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            
+
             Spacer(modifier = Modifier.width(10.dp))
-            
+
             Box(
                 modifier = Modifier
                     .size(54.dp)
@@ -468,10 +738,10 @@ fun SystemStatusWidget(viewModel: MainViewModel, activeAccount: SipAccount?) {
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Default.Check,
-                    contentDescription = null,
+                    imageVector = if (activeLineCount > 0) Icons.Default.VerifiedUser else Icons.Default.PowerSettingsNew,
+                    contentDescription = if (activeLineCount > 0) "SIP Line Active" else "SIP Standby",
                     tint = glowColor,
-                    modifier = Modifier.size(30.dp)
+                    modifier = Modifier.size(28.dp)
                 )
             }
         }
@@ -479,20 +749,20 @@ fun SystemStatusWidget(viewModel: MainViewModel, activeAccount: SipAccount?) {
 }
 
 @Composable
-fun SipSlotsRow(
+fun SipSlotsListView(
     viewModel: MainViewModel,
     accounts: List<SipAccount>,
-    isPrimary: Boolean
+    isPrimary: Boolean,
+    onEditAccountClick: (SipAccount) -> Unit,
+    onRegisterNewClick: () -> Unit
 ) {
     if (accounts.isEmpty()) {
         Card(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 4.dp)
-                .clickable {
-                    viewModel.settingsCategory = "Accounts"
-                    viewModel.currentScreen = "Settings"
-                },
+                .testTag(if (isPrimary) "add_primary_account_button" else "add_extended_account_button")
+                .clickable { onRegisterNewClick() },
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f)
             ),
@@ -505,13 +775,13 @@ fun SipSlotsRow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(14.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(36.dp)
                         .background(
                             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
                             shape = CircleShape
@@ -519,26 +789,30 @@ fun SipSlotsRow(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (isPrimary) Icons.Default.Add else Icons.Default.Settings,
+                        imageVector = Icons.Default.Add,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isPrimary) "Add Real SIP Node" else "Unlock Evaluation Bench",
+                        text = if (isPrimary) "Add Primary SIP Line" else "Add Extended Line",
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (isPrimary) 
-                            "Tap to configure your primary carrier SIP/IAX node credentials." 
-                        else "Requires active evaluation token. Tap to view bench controller.",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        text = if (isPrimary)
+                            "Tap to add and bind primary extension"
+                        else "Tap to configure extension line",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -551,136 +825,278 @@ fun SipSlotsRow(
             }
         }
     } else {
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            items(accounts) { account ->
-                SipSlotGlassCard(viewModel = viewModel, account = account)
+            accounts.forEach { account ->
+                SipDeviceListItemCard(
+                    viewModel = viewModel,
+                    account = account,
+                    onEditClick = { onEditAccountClick(account) }
+                )
             }
         }
     }
 }
 
 @Composable
-fun SipSlotGlassCard(viewModel: MainViewModel, account: SipAccount) {
+fun SipDeviceListItemCard(
+    viewModel: MainViewModel,
+    account: SipAccount,
+    onEditClick: () -> Unit
+) {
     val isEvaluationRestricted = !account.isPrimary && !viewModel.isEvaluationActive && !viewModel.isPremiumActive
-    
-    val pulseColor = when (account.status) {
+
+    val statusColor = when (account.status) {
         "Registered" -> Color(0xFF10B981)
-        "Registering" -> Color(0xFFF59E0B)
+        "Registering..." -> Color(0xFFF59E0B)
         "Registration Failed" -> Color(0xFFEF4444)
         else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
     }
 
-    Box(
+    val typeBadgeColor = when {
+        account.accountType.contains("TLS", ignoreCase = true) -> Color(0xFF8B5CF6)
+        account.accountType.contains("WSS", ignoreCase = true) || account.accountType.contains("WebRTC", ignoreCase = true) -> Color(0xFF06B6D4)
+        account.accountType.contains("IAX", ignoreCase = true) -> Color(0xFFF97316)
+        account.accountType.contains("XMPP", ignoreCase = true) -> Color(0xFF10B981)
+        else -> MaterialTheme.colorScheme.primary
+    }
+
+    val shortProtocolTag = when {
+        account.accountType.contains("TLS", ignoreCase = true) -> "TLS"
+        account.accountType.contains("WSS", ignoreCase = true) || account.accountType.contains("WebRTC", ignoreCase = true) -> "WSS"
+        account.accountType.contains("IAX", ignoreCase = true) -> "IAX2"
+        account.accountType.contains("XMPP", ignoreCase = true) -> "XMPP"
+        else -> "SIP"
+    }
+
+    Surface(
         modifier = Modifier
-            .width(155.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f))
-            .clickable {
-                if (isEvaluationRestricted) {
-                    viewModel.showUnlockPromptDialog = true
-                } else {
-                    viewModel.currentScreen = "Main"
-                    viewModel.activeTab = 4
-                    viewModel.settingsCategory = "Accounts"
-                }
-            }
+            .fillMaxWidth()
+            .heightIn(min = 76.dp)
+            .clip(RoundedCornerShape(14.dp)),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
     ) {
-        Column(
+        Row(
             modifier = Modifier
-                .padding(12.dp)
-                .fillMaxWidth()
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Slot ${account.id}",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
-                        .background(pulseColor)
-                )
-            }
-            
-            Spacer(modifier = Modifier.height(8.dp))
-            
-            Text(
-                text = if (isEvaluationRestricted) "LOCKED" else account.name,
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = 14.sp,
-                color = if (isEvaluationRestricted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            
-            Text(
-                text = if (isEvaluationRestricted) "Evaluation slot" else account.domain,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+                        .background(statusColor.copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isEvaluationRestricted) Icons.Default.Lock else Icons.Default.PhoneInTalk,
+                        contentDescription = null,
+                        tint = if (isEvaluationRestricted) MaterialTheme.colorScheme.error else statusColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
 
-            Spacer(modifier = Modifier.height(14.dp))
-            
+                Spacer(modifier = Modifier.width(10.dp))
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (isEvaluationRestricted) "LOCKED SLOT ${account.id}" else account.name,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.sp,
+                            color = if (isEvaluationRestricted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+
+                        Spacer(modifier = Modifier.width(6.dp))
+
+                        Surface(
+                            color = typeBadgeColor.copy(alpha = 0.15f),
+                            shape = RoundedCornerShape(4.dp)
+                        ) {
+                            Text(
+                                text = shortProtocolTag,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = typeBadgeColor,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(3.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (isEvaluationRestricted) "Extended slot" else "${account.username}@${account.domain}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontFamily = AeroMonoFontFamily,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+
+                        Spacer(modifier = Modifier.width(6.dp))
+
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(if (isEvaluationRestricted) MaterialTheme.colorScheme.onSurfaceVariant else statusColor)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = if (isEvaluationRestricted) "Locked" else when (account.status) {
+                                "Registered" -> "Online"
+                                "Registering..." -> "Connecting"
+                                "Registration Failed" -> "Failed"
+                                else -> "Ready"
+                            },
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isEvaluationRestricted) MaterialTheme.colorScheme.onSurfaceVariant else statusColor,
+                            maxLines = 1
+                        )
+                    }
+
+                    if (!isEvaluationRestricted && account.status == "Registration Failed" && account.errorMessage.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = account.errorMessage,
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
             if (isEvaluationRestricted) {
                 Button(
                     onClick = { viewModel.showUnlockPromptDialog = true },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                     ),
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(12.dp))
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Text("Unlock", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Icon(Icons.Default.LockOpen, null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Unlock", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
             } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = when (account.status) {
-                            "Registered" -> "Online"
-                            "Registering" -> "Connecting"
-                            "Registration Failed" -> "Error"
-                            else -> "Offline"
-                        },
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = pulseColor
-                    )
-                    
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val isDefaultOutbound = viewModel.defaultOutboundAccountId == account.id
+                    IconButton(
+                        onClick = { viewModel.setDefaultOutboundAccount(account.id) },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("dashboard_set_default_line_${account.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (isDefaultOutbound) Icons.Default.RadioButtonChecked else Icons.Default.RadioButtonUnchecked,
+                            contentDescription = "Set active outbound device",
+                            tint = if (isDefaultOutbound) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
                     Switch(
                         checked = account.isActiveRegistration,
                         onCheckedChange = { checked ->
                             viewModel.toggleAccountRegistration(account.id, checked)
                         },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                             checkedTrackColor = MaterialTheme.colorScheme.primary
                         ),
-                        modifier = Modifier.scale(0.65f)
+                        modifier = Modifier.scale(0.75f)
                     )
+
+                    IconButton(
+                        onClick = onEditClick,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Edit device",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    var showDeleteConfirm by remember(account.id) { mutableStateOf(false) }
+
+                    IconButton(
+                        onClick = { showDeleteConfirm = true },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Delete device",
+                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.75f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    if (showDeleteConfirm) {
+                        AlertDialog(
+                            onDismissRequest = { showDeleteConfirm = false },
+                            title = { Text("Remove SIP Line?", fontWeight = FontWeight.Bold) },
+                            text = {
+                                Text("Delete '${account.name}' (${account.username}@${account.domain})? Any active registration for this line will be disconnected.")
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        showDeleteConfirm = false
+                                        viewModel.deleteAccount(account.id)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) {
+                                    Text("Remove", fontWeight = FontWeight.Bold)
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = { showDeleteConfirm = false },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) {
+                                    Text("Cancel")
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -689,26 +1105,39 @@ fun SipSlotGlassCard(viewModel: MainViewModel, account: SipAccount) {
 
 @Composable
 fun LiveDiagnosticsWidget(viewModel: MainViewModel) {
-    var checkInProgress by remember { mutableStateOf(false) }
-    var latencySample by remember { mutableStateOf<Int?>(null) }
-    var stunLookupState by remember { mutableStateOf("Pending Query") }
-
-    val scope = rememberCoroutineScope()
+    val netProbe = viewModel.lastNetworkProbe
+    val stunProbe = viewModel.lastStunProbe
+    val checkInProgress = viewModel.isProbingNetwork
+    val stunInProgress = viewModel.isProbingStun
 
     GlassyCard {
-        Text(
-            text = "LIVE VoIP NETWORK UTILITIES",
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "LIVE VoIP NETWORK UTILITIES",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            if (!viewModel.isPremiumActive) {
+                Text(
+                    text = "${viewModel.remainingFreeProbesToday()}/${com.example.billing.FeatureTierCatalog.FREE_DAILY_PROBES_LIMIT} daily probes left",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
         Spacer(modifier = Modifier.height(10.dp))
-        
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // ping diagnostic panel
+            // Live Server Connectivity & Latency Probe
             Card(
                 modifier = Modifier.weight(1f),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
@@ -717,37 +1146,62 @@ fun LiveDiagnosticsWidget(viewModel: MainViewModel) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Latency test", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Latency Test",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = if (checkInProgress) "Pinging..." else if (latencySample != null) "$latencySample ms" else "No sample",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                checkInProgress = true
-                                latencySample = null
-                                kotlinx.coroutines.delay(850)
-                                checkInProgress = false
-                                latencySample = (24..58).random()
-                            }
+                        text = when {
+                            checkInProgress -> "Probing..."
+                            netProbe == null -> "Not tested"
+                            netProbe.reachable -> "${netProbe.latencyMs} ms"
+                            else -> "Unreachable"
                         },
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = when {
+                            netProbe?.reachable == true -> Color(0xFF10B981)
+                            netProbe?.reachable == false -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                    Text(
+                        text = netProbe?.detailMessage ?: "SIP server RTT check",
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(
+                        onClick = { viewModel.runLiveLatencyProbe() },
                         enabled = !checkInProgress,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("measure_latency_button")
                     ) {
-                        Text("Measure", fontSize = 11.sp)
+                        Text(
+                            text = if (checkInProgress) "Probing..." else "Measure",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
 
-            // STUN Lookup info
+            // Live STUN NAT Traversal Probe
             Card(
                 modifier = Modifier.weight(1f),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
@@ -756,29 +1210,61 @@ fun LiveDiagnosticsWidget(viewModel: MainViewModel) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Settings, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("STUN Lookup", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "STUN Lookup",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = stunLookupState,
+                        text = when {
+                            stunInProgress -> "Resolving..."
+                            stunProbe == null -> "Pending Query"
+                            stunProbe.success -> "NAT: OK (${stunProbe.rttMs}ms)"
+                            else -> "STUN Failed"
+                        },
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (stunLookupState.contains("OK")) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurface
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = when {
+                            stunProbe?.success == true -> Color(0xFF10B981)
+                            stunProbe?.success == false -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
                     )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                stunLookupState = "Resolving..."
-                                kotlinx.coroutines.delay(700)
-                                stunLookupState = "NAT: OK (UDP open)"
-                            }
+                    Text(
+                        text = if (stunProbe?.success == true && stunProbe.mappedPublicAddress != null) {
+                            stunProbe.mappedPublicAddress
+                        } else {
+                            stunProbe?.detailMessage ?: viewModel.stunServer
                         },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(
+                        onClick = { viewModel.runLiveStunProbe() },
+                        enabled = !stunInProgress,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("query_nat_button")
                     ) {
-                        Text("Query NAT", fontSize = 11.sp)
+                        Text(
+                            text = if (stunInProgress) "Querying..." else "Query NAT",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

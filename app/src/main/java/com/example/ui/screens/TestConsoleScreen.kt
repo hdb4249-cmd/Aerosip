@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -26,6 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,12 +37,18 @@ import com.example.ui.MainViewModel
 import com.example.voip.test.*
 import kotlinx.coroutines.launch
 
+import androidx.activity.compose.BackHandler
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TestConsoleScreen(
     viewModel: MainViewModel,
     modifier: Modifier = Modifier
 ) {
+    BackHandler {
+        viewModel.navigateBack()
+    }
+
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val testResults by VoipTestRunner.testResults.collectAsState()
@@ -70,10 +78,13 @@ fun TestConsoleScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = { viewModel.currentScreen = "Dashboard" }) {
+                    IconButton(
+                        onClick = { viewModel.navigateBack() },
+                        modifier = Modifier.size(48.dp).testTag("test_console_back_btn")
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back to Dashboard"
+                            contentDescription = "Back"
                         )
                     }
                 },
@@ -88,7 +99,8 @@ fun TestConsoleScreen(
                             }
                             val shareIntent = Intent.createChooser(sendIntent, "Share VoIP Test Report")
                             context.startActivity(shareIntent)
-                        }
+                        },
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Share,
@@ -96,7 +108,8 @@ fun TestConsoleScreen(
                         )
                     }
                     IconButton(
-                        onClick = { VoipTestRunner.resetAllTests() }
+                        onClick = { VoipTestRunner.resetAllTests() },
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
@@ -114,6 +127,7 @@ fun TestConsoleScreen(
             modifier = modifier
                 .fillMaxSize()
                 .padding(paddingValues)
+                .navigationBarsPadding()
         ) {
             // Header Metrics Card
             ElevatedCard(
@@ -160,7 +174,11 @@ fun TestConsoleScreen(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = FontWeight.Bold,
-                                    color = if (summary.passRatePercentage > 0) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = when {
+                                        summary.passRatePercentage == 100 -> Color.White
+                                        summary.passRatePercentage > 0 -> MaterialTheme.colorScheme.onPrimary
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
                             )
                         }
@@ -208,7 +226,10 @@ fun TestConsoleScreen(
                             VoipTestRunner.runAllTests(context)
                         }
                     },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("test_console_run_all_btn"),
                     enabled = !isRunning,
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
@@ -220,11 +241,11 @@ fun TestConsoleScreen(
                             strokeWidth = 2.dp
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Running Suite...")
+                        Text("Running...", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     } else {
                         Icon(imageVector = Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Run All (Full Matrix)")
+                        Text("Run All", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
 
@@ -235,11 +256,14 @@ fun TestConsoleScreen(
                                 VoipTestRunner.runDomainTests(selectedDomain!!, context)
                             }
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("test_console_run_domain_btn"),
                         enabled = !isRunning,
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Icon(imageVector = Icons.Default.PlaylistPlay, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(imageVector = Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Run Domain", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -258,7 +282,8 @@ fun TestConsoleScreen(
                     FilterChip(
                         selected = selectedDomain == null,
                         onClick = { selectedDomain = null },
-                        label = { Text("All (${VoipTestRunner.allTestCases.size})") },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        label = { Text("All (${VoipTestRunner.allTestCases.size})", maxLines = 1) },
                         leadingIcon = if (selectedDomain == null) {
                             { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
                         } else null
@@ -269,7 +294,8 @@ fun TestConsoleScreen(
                     FilterChip(
                         selected = selectedDomain == domain,
                         onClick = { selectedDomain = if (selectedDomain == domain) null else domain },
-                        label = { Text("${domain.displayName} ($domainCount)") },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        label = { Text("${domain.displayName} ($domainCount)", maxLines = 1) },
                         leadingIcon = if (selectedDomain == domain) {
                             { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
                         } else null
@@ -438,7 +464,7 @@ fun TestCaseCard(
 
                     FilledTonalIconButton(
                         onClick = onRunSingleTest,
-                        modifier = Modifier.size(34.dp),
+                        modifier = Modifier.size(48.dp),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
                         )
@@ -446,7 +472,7 @@ fun TestCaseCard(
                         Icon(
                             imageVector = Icons.Default.PlayArrow,
                             contentDescription = "Run Test",
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(20.dp),
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
@@ -477,7 +503,7 @@ fun TestCaseCard(
                             .fillMaxWidth()
                             .padding(8.dp),
                         style = MaterialTheme.typography.bodySmall.copy(
-                            color = if (status == TestStatus.PASSED) Color(0xFF047857) else Color(0xFFB91C1C),
+                            color = if (status == TestStatus.PASSED) Color(0xFF10B981) else Color(0xFFEF4444),
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp
                         )
@@ -521,7 +547,8 @@ fun TestCaseCard(
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                     cm.setPrimaryClip(ClipData.newPlainText("SIP Packets", fullPackets))
                                     Toast.makeText(context, "Packets copied to clipboard", Toast.LENGTH_SHORT).show()
-                                }
+                                },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                             ) {
                                 Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(4.dp))

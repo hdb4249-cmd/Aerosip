@@ -37,14 +37,20 @@ object PbxConfigParser {
                 continue
             }
 
-            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-                currentSection = trimmed.substring(1, trimmed.length - 1).trim()
+            val sectionMatch = Regex("""^\[([^\]]+)\](?:\([^)]*\))?(?:\s*;.*)?$""").matchEntire(trimmed)
+            if (sectionMatch != null) {
+                currentSection = sectionMatch.groupValues[1].trim()
                 currentSectionType = "unknown"
                 sectionCount++
             } else if (trimmed.contains("=")) {
                 val parts = trimmed.split("=", limit = 2)
-                val key = parts[0].trim().lowercase()
-                val value = parts[1].trim()
+                val key = parts[0].trim().lowercase().removeSuffix("+")
+                val rawVal = parts[1].trim()
+                val value = if (rawVal.startsWith("\"")) {
+                    rawVal
+                } else {
+                    rawVal.substringBefore(";").trim()
+                }
 
                 if (key == "type") {
                     currentSectionType = value.lowercase()
@@ -70,6 +76,8 @@ object PbxConfigParser {
                     else -> {
                         if (currentSection.contains("auth") || key == "password" || key == "secret") {
                             auths.getOrPut(currentSection) { mutableMapOf() }[key] = value
+                        } else if (currentSection.startsWith("transport") || key == "protocol" || key == "bind") {
+                            transports.getOrPut(currentSection) { mutableMapOf() }[key] = value
                         } else {
                             endpoints.getOrPut(currentSection) { mutableMapOf() }[key] = value
                         }
@@ -82,13 +90,38 @@ object PbxConfigParser {
         val accounts = mutableListOf<SipAccount>()
         for ((endpointName, epProps) in endpoints) {
             val authName = epProps["auth"] ?: endpointName
-            val authProps = auths[authName] ?: auths["auth_$endpointName"] ?: emptyMap()
+            val authProps = auths[authName] ?: auths["auth_$endpointName"] ?: auths["$endpointName-auth"] ?: emptyMap()
 
-            val username = authProps["username"] ?: epProps["callerid"] ?: endpointName
+            val callerIdRaw = epProps["callerid"]?.replace("\"", "")?.trim().orEmpty()
+            val callerIdExt = Regex("""<([^>]+)>""").find(callerIdRaw)?.groupValues?.getOrNull(1)?.trim()
+            val username = authProps["username"]?.takeIf { it.isNotBlank() }
+                ?: endpointName.takeIf { it.isNotBlank() }
+                ?: callerIdExt
+                ?: "1001"
             val password = authProps["password"] ?: authProps["secret"] ?: "Pass$username!"
-            val transport = epProps["transport"]?.uppercase() ?: "UDP"
-            val port = if (transport.contains("TLS")) "5061" else if (transport.contains("WS")) "8089" else "5060"
-            val callerId = epProps["callerid"]?.replace("\"", "") ?: "Asterisk $endpointName"
+
+            val transportRef = epProps["transport"].orEmpty()
+            val transportSection = transports[transportRef] ?: emptyMap()
+            val rawProto = (transportSection["protocol"] ?: transportRef).uppercase()
+            val normalizedTransport = when {
+                rawProto.contains("WSS") || rawProto.contains("WS") -> "WSS"
+                rawProto.contains("TLS") -> "TLS"
+                rawProto.contains("TCP") -> "TCP"
+                else -> "UDP"
+            }
+            val bindPort = transportSection["bind"]?.substringAfterLast(":", "")?.filter { it.isDigit() }.orEmpty()
+            val port = when {
+                bindPort.isNotBlank() -> bindPort
+                normalizedTransport == "TLS" -> "5061"
+                normalizedTransport == "WSS" -> "8089"
+                else -> "5060"
+            }
+            val callerId = callerIdRaw.ifBlank { "Asterisk $endpointName" }
+            val resolvedAccountType = when (normalizedTransport) {
+                "WSS" -> "WSS (WebRTC/SIP-over-WS)"
+                "TLS" -> "SIP (TLS)"
+                else -> "SIP"
+            }
 
             accounts.add(
                 SipAccount(
@@ -97,12 +130,12 @@ object PbxConfigParser {
                     password = password,
                     domain = defaultHost,
                     port = port,
-                    transport = if (transport.contains("TLS")) "TLS" else if (transport.contains("TCP")) "TCP" else "UDP",
+                    transport = normalizedTransport,
                     displayName = callerId,
                     status = "Ready to Register",
                     isPrimary = accounts.size < 3,
                     isActiveRegistration = accounts.isEmpty(),
-                    accountType = "SIP"
+                    accountType = resolvedAccountType
                 )
             )
         }
@@ -118,28 +151,44 @@ object PbxConfigParser {
 
     fun parseFreeSwitchDirectoryXml(xmlContent: String, defaultHost: String = "freeswitch.local"): ParsedPbxResult {
         val accounts = mutableListOf<SipAccount>()
-        val userRegex = Regex("""<user\s+id="([^"]+)"(?:\s+cidr="([^"]*)")?>([\s\S]*?)<\/user>""")
-        val paramRegex = Regex("""<param\s+name="([^"]+)"\s+value="([^"]+)"\s*\/>""")
-        val variableRegex = Regex("""<variable\s+name="([^"]+)"\s+value="([^"]+)"\s*\/>""")
+        val userRegex = Regex("""<user\b[^>]*\bid\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/user>""", RegexOption.IGNORE_CASE)
+        val paramRegex = Regex("""<param\b[^>]*\bname\s*=\s*["']([^"']+)["'][^>]*\bvalue\s*=\s*["']([^"']+)["'][^>]*\/?>""", RegexOption.IGNORE_CASE)
+        val variableRegex = Regex("""<variable\b[^>]*\bname\s*=\s*["']([^"']+)["'][^>]*\bvalue\s*=\s*["']([^"']+)["'][^>]*\/?>""", RegexOption.IGNORE_CASE)
 
         var count = 0
         userRegex.findAll(xmlContent).forEach { match ->
             val extId = match.groupValues[1]
-            val userBody = match.groupValues[3]
+            val userBody = match.groupValues[2]
 
             var password = "Pass$extId!"
             var effectiveCallerId = "FreeSWITCH $extId"
+            var transport = "UDP"
+            var port = "5060"
 
             paramRegex.findAll(userBody).forEach { pMatch ->
-                val pName = pMatch.groupValues[1]
+                val pName = pMatch.groupValues[1].lowercase()
                 val pVal = pMatch.groupValues[2]
-                if (pName == "password") password = pVal
+                when (pName) {
+                    "password", "a1-hash" -> password = pVal
+                    "sip-port" -> port = pVal.filter { it.isDigit() }.ifBlank { port }
+                }
             }
 
             variableRegex.findAll(userBody).forEach { vMatch ->
-                val vName = vMatch.groupValues[1]
+                val vName = vMatch.groupValues[1].lowercase()
                 val vVal = vMatch.groupValues[2]
-                if (vName == "effective_caller_id_name") effectiveCallerId = vVal
+                when (vName) {
+                    "effective_caller_id_name" -> effectiveCallerId = vVal
+                    "sip_transport", "transport" -> {
+                        transport = when {
+                            vVal.contains("wss", ignoreCase = true) || vVal.contains("ws", ignoreCase = true) -> "WSS"
+                            vVal.contains("tls", ignoreCase = true) -> "TLS"
+                            vVal.contains("tcp", ignoreCase = true) -> "TCP"
+                            else -> "UDP"
+                        }
+                        if (transport == "TLS" && port == "5060") port = "5061"
+                    }
+                }
             }
 
             accounts.add(
@@ -148,13 +197,13 @@ object PbxConfigParser {
                     username = extId,
                     password = password,
                     domain = defaultHost,
-                    port = "5060",
-                    transport = "UDP",
+                    port = port,
+                    transport = transport,
                     displayName = effectiveCallerId,
                     status = "Ready to Register",
                     isPrimary = accounts.size < 3,
                     isActiveRegistration = accounts.isEmpty(),
-                    accountType = "SIP"
+                    accountType = if (transport == "TLS") "SIP (TLS)" else if (transport == "WSS") "WSS (WebRTC/SIP-over-WS)" else "SIP"
                 )
             )
             count++
@@ -173,33 +222,53 @@ object PbxConfigParser {
         val accounts = mutableListOf<SipAccount>()
         var domainName = defaultHost
 
-        val domainRegex = Regex("""<domain\s+name="([^"]+)">""")
+        val domainRegex = Regex("""<domain\b[^>]*\bname\s*=\s*["']([^"']+)["'][^>]*>""", RegexOption.IGNORE_CASE)
         domainRegex.find(xmlContent)?.let {
             domainName = it.groupValues[1]
         }
 
-        val userRegex = Regex("""<user\s+id="([^"]+)"(?:\s+number-alias="([^"]*)")?>([\s\S]*?)<\/user>""")
-        val paramRegex = Regex("""<param\s+name="([^"]+)"\s+value="([^"]+)"\s*\/>""")
-        val variableRegex = Regex("""<variable\s+name="([^"]+)"\s+value="([^"]+)"\s*\/>""")
+        val userRegex = Regex("""<user\b[^>]*\bid\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/user>""", RegexOption.IGNORE_CASE)
+        val paramRegex = Regex("""<param\b[^>]*\bname\s*=\s*["']([^"']+)["'][^>]*\bvalue\s*=\s*["']([^"']+)["'][^>]*\/?>""", RegexOption.IGNORE_CASE)
+        val variableRegex = Regex("""<variable\b[^>]*\bname\s*=\s*["']([^"']+)["'][^>]*\bvalue\s*=\s*["']([^"']+)["'][^>]*\/?>""", RegexOption.IGNORE_CASE)
 
         var count = 0
         userRegex.findAll(xmlContent).forEach { match ->
             val extId = match.groupValues[1]
-            val userBody = match.groupValues[3]
+            val userBody = match.groupValues[2]
 
             var password = "FusionPass$extId!"
             var effectiveCallerId = "FusionPBX Ext $extId"
+            var transport = "TLS"
+            var port = "5061"
 
             paramRegex.findAll(userBody).forEach { pMatch ->
-                val pName = pMatch.groupValues[1]
+                val pName = pMatch.groupValues[1].lowercase()
                 val pVal = pMatch.groupValues[2]
-                if (pName == "password") password = pVal
+                when (pName) {
+                    "password" -> password = pVal
+                    "sip-port" -> port = pVal.filter { it.isDigit() }.ifBlank { port }
+                }
             }
 
             variableRegex.findAll(userBody).forEach { vMatch ->
-                val vName = vMatch.groupValues[1]
+                val vName = vMatch.groupValues[1].lowercase()
                 val vVal = vMatch.groupValues[2]
-                if (vName == "effective_caller_id_name") effectiveCallerId = vVal
+                when (vName) {
+                    "effective_caller_id_name" -> effectiveCallerId = vVal
+                    "sip_transport", "transport" -> {
+                        transport = when {
+                            vVal.contains("wss", ignoreCase = true) || vVal.contains("ws", ignoreCase = true) -> "WSS"
+                            vVal.contains("udp", ignoreCase = true) -> "UDP"
+                            vVal.contains("tcp", ignoreCase = true) -> "TCP"
+                            else -> "TLS"
+                        }
+                        port = when (transport) {
+                            "TLS" -> "5061"
+                            "WSS" -> "8089"
+                            else -> "5060"
+                        }
+                    }
+                }
             }
 
             accounts.add(
@@ -208,13 +277,13 @@ object PbxConfigParser {
                     username = extId,
                     password = password,
                     domain = domainName,
-                    port = "5060",
-                    transport = "TLS",
+                    port = port,
+                    transport = transport,
                     displayName = "$effectiveCallerId ($domainName)",
                     status = "Ready to Register",
                     isPrimary = accounts.size < 3,
                     isActiveRegistration = accounts.isEmpty(),
-                    accountType = "SIP"
+                    accountType = if (transport == "TLS") "SIP (TLS)" else if (transport == "WSS") "WSS (WebRTC/SIP-over-WS)" else "SIP"
                 )
             )
             count++

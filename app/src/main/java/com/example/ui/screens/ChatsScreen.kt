@@ -21,11 +21,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.MainViewModel
-import com.example.ui.StripAd
 
 data class ChatMessage(
     val sender: String,
@@ -50,6 +52,8 @@ fun ChatsScreen(
 ) {
     // Initial seeded state
     var selectedThreadId by remember { mutableStateOf<Int?>(null) }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     if (selectedThreadId != null) {
         BackHandler {
@@ -87,10 +91,10 @@ fun ChatsScreen(
                 id = 3,
                 name = "AeroSIP Support Desk",
                 avatarColorHex = "00B4D8",
-                snippet = "Welcome to AeroSIP premium companion!",
-                timeLabel = "Jun 18",
+                snippet = "Welcome to AeroSIP Softphone!",
+                timeLabel = "Recent",
                 initialMessages = listOf(
-                    ChatMessage("System", "Welcome to AeroSIP premium companion! Configure up to 3 primary devices immediately, or watch ad to evaluation full 10 professional channels.", "Jun 18 01:05 PM", false)
+                    ChatMessage("Support", "Welcome to AeroSIP Softphone! Configure up to 3 primary lines immediately, or unlock up to 10 enterprise lines in the Licensing Center.", "01:05 PM", false)
                 )
             )
         )
@@ -103,22 +107,47 @@ fun ChatsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
             .padding(16.dp)
     ) {
         if (activeThread == null) {
             // Display master thread list
-            Text(
-                text = "SIP Chat Messages",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.padding(bottom = 6.dp)
-            )
-
-            // Ad Strip (Ad 3 of 3)
-            StripAd(adId = "ad_chats", viewModel = viewModel)
-            
-            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                IconButton(
+                    onClick = { viewModel.navigateBack() },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back to Coming Soon",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "SIP Chat Messages",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Simulated Preview • Live RFC 3428 Coming Soon",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -142,7 +171,7 @@ fun ChatsScreen(
                 IconButton(
                     onClick = { selectedThreadId = null },
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                 ) {
@@ -150,7 +179,7 @@ fun ChatsScreen(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
 
@@ -234,6 +263,8 @@ fun ChatsScreen(
                                 )
                             }
                             textInput = ""
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
                         }
                     },
                     modifier = Modifier
@@ -244,7 +275,7 @@ fun ChatsScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Send",
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -336,7 +367,7 @@ fun ThreadListItem(
 fun BubbleBox(msg: ChatMessage) {
     val alignMe = if (msg.isMe) Alignment.End else Alignment.Start
     val bgCol = if (msg.isMe) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
-    val txtCol = if (msg.isMe) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+    val txtCol = if (msg.isMe) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
     val shape = if (msg.isMe) {
         RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 0.dp)
     } else {

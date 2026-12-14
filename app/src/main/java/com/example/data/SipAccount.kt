@@ -30,12 +30,3 @@ data class Contact(
     val avatarColorHex: String = "FF7043" // Default material orange shade
 )
 
-@Entity(tableName = "call_logs")
-data class CallLog(
-    @PrimaryKey(autoGenerate = true) val id: Int = 0,
-    val phoneNumber: String,
-    val contactName: String? = null,
-    val timestamp: Long = System.currentTimeMillis(),
-    val durationSeconds: Int = 0,
-    val callType: String = "Outgoing" // Incoming, Outgoing, Missed
-)

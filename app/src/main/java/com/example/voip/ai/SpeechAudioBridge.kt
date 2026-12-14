@@ -4,6 +4,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 data class LiveCaptionSegment(
     val speaker: String, // "Caller", "AI Assistant", "Agent"
@@ -14,6 +15,7 @@ data class LiveCaptionSegment(
 
 object SpeechAudioBridge {
 
+    private const val MAX_CAPTIONS = 20
     private val _captions = MutableStateFlow<List<LiveCaptionSegment>>(emptyList())
     val captions: StateFlow<List<LiveCaptionSegment>> = _captions.asStateFlow()
 
@@ -34,7 +36,7 @@ object SpeechAudioBridge {
         _aiIvrActive.value = isIvrMode
         _captions.value = emptyList()
 
-        val scope = CoroutineScope(Dispatchers.Default + Job())
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
         audioStreamScope = scope
 
         scope.launch {
@@ -60,10 +62,9 @@ object SpeechAudioBridge {
      */
     fun addCaption(speaker: String, text: String, isFinal: Boolean = true) {
         val segment = LiveCaptionSegment(speaker = speaker, text = text, isFinal = isFinal)
-        val current = _captions.value.toMutableList()
-        current.add(segment)
-        if (current.size > 20) current.removeAt(0)
-        _captions.value = current
+        _captions.update { current ->
+            (current + segment).takeLast(MAX_CAPTIONS)
+        }
     }
 
     /**
@@ -74,6 +75,12 @@ object SpeechAudioBridge {
         audioStreamScope = null
         _isListening.value = false
         _aiIvrActive.value = false
+    }
+
+    fun interruptCurrentSpeech() {
+        audioStreamScope?.cancel()
+        audioStreamScope = null
+        addCaption("System", "Speech interrupted by user (Barge-in / VAD trigger).", isFinal = true)
     }
 
     fun clearCaptions() {

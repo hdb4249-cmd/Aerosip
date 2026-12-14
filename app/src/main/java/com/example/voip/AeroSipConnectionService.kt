@@ -11,12 +11,20 @@ import android.util.Log
 class AeroSipConnectionService : ConnectionService() {
 
     companion object {
+        @Volatile
         var currentConnection: AeroSipConnection? = null
 
         fun endCurrentConnection() {
-            currentConnection?.setDisconnected(android.telecom.DisconnectCause(android.telecom.DisconnectCause.LOCAL))
-            currentConnection?.destroy()
+            val conn = currentConnection
             currentConnection = null
+            if (conn != null) {
+                try {
+                    conn.setDisconnected(android.telecom.DisconnectCause(android.telecom.DisconnectCause.LOCAL))
+                } catch (_: Throwable) {}
+                try {
+                    conn.destroy()
+                } catch (_: Throwable) {}
+            }
         }
     }
 

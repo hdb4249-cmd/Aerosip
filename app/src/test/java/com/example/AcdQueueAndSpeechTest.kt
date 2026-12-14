@@ -60,4 +60,30 @@ class AcdQueueAndSpeechTest {
         assertTrue(caps[0].text.contains("Opus"))
         assertEquals("AI Assistant", caps[1].speaker)
     }
+
+    @Test
+    fun testSimulateIncomingQueueCaller() {
+        val initialCount = AcdQueueManager.waitingCallers.value.size
+        AcdQueueManager.simulateIncomingQueueCaller(
+            name = "Test Enterprise Global",
+            number = "+1 (555) 999-1111",
+            queue = "VIP Priority Sales",
+            priority = 3
+        )
+        val afterCount = AcdQueueManager.waitingCallers.value.size
+        assertEquals(initialCount + 1, afterCount)
+        val newestCaller = AcdQueueManager.waitingCallers.value.first()
+        assertEquals("Test Enterprise Global", newestCaller.callerName)
+        assertEquals(3, newestCaller.priority)
+    }
+
+    @Test
+    fun testSpeechAudioBridgeBargeIn() {
+        SpeechAudioBridge.startAudioStreamTapping("Caller", true)
+        assertTrue(SpeechAudioBridge.isListening.value)
+        
+        SpeechAudioBridge.interruptCurrentSpeech()
+        val caps = SpeechAudioBridge.captions.value
+        assertTrue(caps.any { it.text.contains("Barge-in") })
+    }
 }

@@ -8,29 +8,35 @@ object ProtocolEngineFactory {
         transport: String,
         context: Context? = null
     ): ProtocolDriver {
-        return when (protocolType) {
-            "WSS (WebRTC/SIP-over-WS)" -> SipWssDriver()
-            "SIP", "SIP (UDP/TCP)" -> {
-                when (transport.uppercase()) {
-                    "WSS", "WS" -> SipWssDriver()
-                    else -> LinphoneProtocolDriver(context) // Standard SIP over UDP, TCP, and TLS uses Linphone driver
-                }
+        val normalizedType = protocolType.trim().uppercase()
+        val normalizedTransport = transport.trim().uppercase()
+
+        return when {
+            normalizedType.startsWith("WSS") || normalizedTransport == "WSS" || normalizedTransport == "WS" -> {
+                SipWssDriver()
             }
-            "IAX2" -> SimulatedIax2Driver()
-            "XMPP" -> SimulatedXmppDriver()
+            normalizedType.startsWith("SIP") -> {
+                LinphoneProtocolDriver(context)
+            }
+            normalizedType.startsWith("IAX") -> {
+                SimulatedIax2Driver()
+            }
+            normalizedType.startsWith("XMPP") -> {
+                SimulatedXmppDriver()
+            }
             else -> LinphoneProtocolDriver(context)
         }
     }
 }
 
-// Simulated drivers for other protocols
 class SimulatedUdpDriver : ProtocolDriver {
     private val _state = kotlinx.coroutines.flow.MutableStateFlow(RegistrationState.UNREGISTERED)
     override val state: kotlinx.coroutines.flow.StateFlow<RegistrationState> = _state
     override suspend fun register(credentials: ProtocolCredentials) { _state.value = RegistrationState.REGISTERED }
     override suspend fun unregister() { _state.value = RegistrationState.UNREGISTERED }
     override suspend fun ping(): Long = 20L
-    override suspend fun placeCall(targetUri: String): CallSession = SimulatedCallSession("udp-session")
+    override suspend fun placeCall(targetUri: String, isVideo: Boolean): CallSession =
+        SimulatedCallSession("udp-session", isVideo = isVideo)
 }
 
 class SimulatedIax2Driver : ProtocolDriver {
@@ -39,7 +45,8 @@ class SimulatedIax2Driver : ProtocolDriver {
     override suspend fun register(credentials: ProtocolCredentials) { _state.value = RegistrationState.REGISTERED }
     override suspend fun unregister() { _state.value = RegistrationState.UNREGISTERED }
     override suspend fun ping(): Long = 30L
-    override suspend fun placeCall(targetUri: String): CallSession = SimulatedCallSession("iax2-session")
+    override suspend fun placeCall(targetUri: String, isVideo: Boolean): CallSession =
+        SimulatedCallSession("iax2-session", isVideo = isVideo)
 }
 
 class SimulatedXmppDriver : ProtocolDriver {
@@ -48,5 +55,6 @@ class SimulatedXmppDriver : ProtocolDriver {
     override suspend fun register(credentials: ProtocolCredentials) { _state.value = RegistrationState.REGISTERED }
     override suspend fun unregister() { _state.value = RegistrationState.UNREGISTERED }
     override suspend fun ping(): Long = 10L
-    override suspend fun placeCall(targetUri: String): CallSession = SimulatedCallSession("xmpp-session")
+    override suspend fun placeCall(targetUri: String, isVideo: Boolean): CallSession =
+        SimulatedCallSession("xmpp-session", isVideo = isVideo)
 }

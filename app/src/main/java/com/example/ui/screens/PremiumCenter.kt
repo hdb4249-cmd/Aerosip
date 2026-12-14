@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.*
+import android.app.Activity
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,26 +13,28 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
+import java.util.Locale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.billing.BillingManager
+import com.example.billing.FeatureTier
+import com.example.billing.FeatureTierCatalog
+import com.example.billing.MonetizedFeatureSpec
 import com.example.ui.MainViewModel
 
 @Composable
@@ -39,6 +42,8 @@ fun PremiumCenterScreen(
     viewModel: MainViewModel,
     modifier: Modifier = Modifier
 ) {
+    BackHandler { viewModel.navigateBack() }
+
     val scrollState = rememberScrollState()
 
     Box(
@@ -54,8 +59,8 @@ fun PremiumCenterScreen(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.86f)
                             )
                         )
                     )
@@ -65,15 +70,16 @@ fun PremiumCenterScreen(
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
                         shape = RoundedCornerShape(0.dp)
                     )
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
-                    onClick = { viewModel.currentScreen = "Main" },
+                    onClick = { viewModel.navigateBack() },
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+                        .testTag("premium_back_button")
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -81,12 +87,14 @@ fun PremiumCenterScreen(
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
-                Spacer(modifier = Modifier.width(14.dp))
+                Spacer(modifier = Modifier.width(12.dp))
                 Text(
-                    text = "Licensing & Premium Center",
+                    text = "Plans, Billing & Feature Tiers",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -94,56 +102,83 @@ fun PremiumCenterScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(scrollState)
+                    .navigationBarsPadding()
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Section 1: Hero license status card
-                LicenseHeroBlock(viewModel)
-
-                // Premium Paywall Block if plan not active
-                if (!viewModel.isPremiumActive) {
-                    PremiumPaywallBlock(viewModel)
+                // Quota / Feature Gate Notification Banner
+                viewModel.quotaLimitMessage?.let { quotaMsg ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = quotaMsg,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { viewModel.clearQuotaLimitMessage() },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Dismiss", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
                 }
 
-                // Section 2: Ad unlock item
-                AdEvaluationBlock(viewModel)
+                // Billing Status Notification Banner
+                viewModel.billingStatusMessage?.let { statusMsg ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = statusMsg,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { viewModel.billingManager.clearStatusMessage() },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Dismiss", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
 
-                // Section 3: Premium Upcoming features
-                Text("Upcoming Releases & Specs", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onBackground)
+                LicenseHeroBlock(viewModel)
 
-                UpcomingFeaturePromoCard(
-                    icon = Icons.Default.Star,
-                    title = "Limitless Premium SIP License",
-                    description = "Activate unlimited high-reliability simultaneous SIP registers on 10+ devices, priority low-latency audio packet routing, encrypted cloud voice recording, and native workspace tenant controls. No evaluation ads required.",
-                    comingSoonBadge = "Coming Soon"
-                )
+                GoogleAccountStatusAndValidityCard(viewModel)
 
-                UpcomingFeaturePromoCard(
-                    icon = Icons.Default.Lock,
-                    title = "TLS & SRTP Secure Tunneling",
-                    description = "End-to-end mathematical encryption of all active media packets. Keeps calls totally confidential.",
-                    comingSoonBadge = "v1.2 Release"
-                )
+                if (viewModel.isPremiumActive) {
+                    ActiveProManagementCard(viewModel)
+                } else {
+                    PremiumPaywallBlock(viewModel)
+                    FreeTierQuotaOverviewCard(viewModel)
+                    EvaluationPassCard(viewModel)
+                }
 
-                UpcomingFeaturePromoCard(
-                    icon = Icons.Default.Star,
-                    title = "Desktop Companion PC Clients",
-                    description = "Native Windows, macOS and Debian client integrations. Synchronize accounts and dial logs with dynamic QR scans.",
-                    comingSoonBadge = "Q4 Coming Soon"
-                )
-
-                UpcomingFeaturePromoCard(
-                    icon = Icons.Default.Refresh,
-                    title = "WSS Premium WebRTC Handshakes",
-                    description = "Add secure WebSocket endpoints immediately to connect browser terminals and corporate Asterisk platforms seamlessly.",
-                    comingSoonBadge = "WSS Premium"
-                )
+                FeatureTierClassificationSection(isPremiumActive = viewModel.isPremiumActive)
             }
-        }
-
-        // Section 4: Overlay ad mockup player dialog
-        if (viewModel.showRewardedAdDialog) {
-            GoogleAdMobSimulationOverlay(viewModel)
         }
     }
 }
@@ -152,18 +187,14 @@ fun PremiumCenterScreen(
 fun LicenseHeroBlock(viewModel: MainViewModel) {
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
-    
     val isPremium = viewModel.isPremiumActive
-    
+    val ent = viewModel.subscriptionEntitlement
+
     val gradientBrush = remember(primaryColor, secondaryColor, isPremium) {
         if (isPremium) {
-            Brush.horizontalGradient(
-                colors = listOf(Color(0xFF8B5CF6), Color(0xFFEC4899)) // Royal Violet to Bright Pink
-            )
+            Brush.horizontalGradient(colors = listOf(Color(0xFF7C3AED), Color(0xFFEC4899)))
         } else {
-            Brush.horizontalGradient(
-                colors = listOf(primaryColor, secondaryColor)
-            )
+            Brush.horizontalGradient(colors = listOf(primaryColor, secondaryColor))
         }
     }
 
@@ -180,26 +211,26 @@ fun LicenseHeroBlock(viewModel: MainViewModel) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isPremium) "👑 LIMITLESS PREMIUM LICENSE" else "BASIC EVALUATION LICENSE",
+                    text = if (isPremium) ent.planName.uppercase() else "FREE AD-SUPPORTED TIER",
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
                     color = Color.White,
                     letterSpacing = 1.sp
                 )
                 Icon(
-                    imageVector = if (isPremium) Icons.Default.Star else Icons.Default.Lock,
+                    imageVector = if (isPremium) Icons.Default.Verified else Icons.Default.LockOpen,
                     contentDescription = null,
                     tint = Color.White,
                     modifier = Modifier.size(18.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = if (isPremium) "Professional Unlimited Allocation" else "Standard 3-Device Max Allocation",
+                text = if (isPremium) "Pro Unlocked • Ad-Free (${ent.remainingDays}d Left)" else "Up to 3 SIP Lines + Banner Ads",
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = 22.sp,
+                fontSize = 20.sp,
                 color = Color.White
             )
 
@@ -207,29 +238,306 @@ fun LicenseHeroBlock(viewModel: MainViewModel) {
 
             Text(
                 text = if (isPremium) {
-                    "Your subscription is verified and active for Google Account ${viewModel.googleEmail ?: "linked device account"}. All 10 simultaneous SIP registers are fully operational, prioritizing ultra-low latency."
+                    "Valid through ${ent.formattedExpiryDate} for ${ent.email.ifBlank { "Google Play account" }}. All 10 concurrent SIP lines, Studio HD recording & unlimited diagnostics unlocked."
                 } else {
-                    "Currently locked to maximum 3 simultaneous SIP registrations. Please use the subscription plans or ad-unlock module below to evaluate up to 10 concurrent lines for professional development."
+                    "Sign in with Google and subscribe via Google Play Merchant Checkout to unlock 10 lines, HD auto-recording, unlimited probes & ad-free calling."
                 },
                 fontSize = 12.sp,
-                color = Color.White.copy(alpha = 0.9f)
+                color = Color.White.copy(alpha = 0.92f)
             )
+        }
+    }
+}
 
-            if (isPremium) {
-                Spacer(modifier = Modifier.height(14.dp))
-                Button(
-                    onClick = {
-                        viewModel.billingManager.revokePremiumStatus()
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White.copy(alpha = 0.25f),
-                        contentColor = Color.White
-                    ),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    modifier = Modifier.align(Alignment.End)
+@Composable
+fun GoogleAccountStatusAndValidityCard(viewModel: MainViewModel) {
+    val email = viewModel.googleEmail
+    val isNew = viewModel.isNewGoogleAccount
+    val ent = viewModel.subscriptionEntitlement
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("google_account_validity_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Text("Unsubscribe (Sandbox Revocation)", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Icon(
+                        imageVector = Icons.Default.AccountCircle,
+                        contentDescription = "Google Account",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = if (email != null) email else "Not Signed In to Google",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (email != null) {
+                                if (isNew) "New Account detected on this device" else "Returning Google Account synced"
+                            } else if (viewModel.isGuestMode) {
+                                "Guest Free Mode active • Sign in to sync Play subscriptions"
+                            } else {
+                                "Sign in to link & restore Play subscriptions across logins"
+                            },
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (email != null) {
+                    Surface(
+                        color = if (isNew) Color(0xFF3B82F6).copy(alpha = 0.14f) else Color(0xFF10B981).copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = if (isNew) "NEW ACCOUNT" else "RETURNING",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Black,
+                            color = if (isNew) Color(0xFF3B82F6) else Color(0xFF10B981),
+                            modifier = Modifier
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                                .testTag("account_recognition_badge")
+                        )
+                    }
+                } else if (viewModel.isGuestMode) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = "GUEST MODE",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+
+            if (email != null && ent.isActive) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text("VALID UNTIL", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(ent.formattedExpiryDate, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("REMAINING", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = "${ent.remainingDays} days",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF10B981),
+                            modifier = Modifier.testTag("subscription_remaining_days_text")
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("RENEWAL", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = if (ent.isAutoRenewing) "Auto-Renew" else "Expires",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            if (email != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { viewModel.navigateToScreen("GoogleSignIn") },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("premium_signin_button")
+                    ) {
+                        Icon(Icons.Default.AccountBox, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Switch Account",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.billingManager.signOut()
+                            viewModel.navigateToScreen("GoogleSignIn")
+                        },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("premium_signout_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Sign Out", modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Sign Out", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                }
+            } else {
+                OutlinedButton(
+                    onClick = { viewModel.navigateToScreen("GoogleSignIn") },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("premium_signin_button")
+                ) {
+                    Icon(Icons.Default.AccountBox, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Sign In with Google",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ActiveProManagementCard(viewModel: MainViewModel) {
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val ent = viewModel.subscriptionEntitlement
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.35f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("active_pro_management_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.VerifiedUser,
+                    contentDescription = "Pro Plan Active",
+                    tint = Color(0xFF10B981),
+                    modifier = Modifier.size(22.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "GOOGLE PLAY SUBSCRIPTION ACTIVE",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF10B981),
+                        letterSpacing = 0.8.sp
+                    )
+                    if (ent.orderId.isNotBlank()) {
+                        Text(
+                            text = "Receipt ID: ${ent.orderId}",
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    "Ad-Free Experience",
+                    "10 SIP/WSS Lines",
+                    "48 kHz HD Recording",
+                    "Unlimited Probes & PBX"
+                ).forEach { benefit ->
+                    Surface(
+                        color = Color(0xFF10B981).copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null, tint = Color(0xFF10B981), modifier = Modifier.size(12.dp))
+                            Text(benefit, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { viewModel.billingManager.queryPurchasesAsync(notifyUserIfEmpty = true) },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("restore_purchases_button")
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Sync Receipt", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+
+                Button(
+                    onClick = { viewModel.billingManager.openPlaySubscriptionManagement(activity) },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("manage_play_subscription_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Play Store", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -239,55 +547,53 @@ fun LicenseHeroBlock(viewModel: MainViewModel) {
 @Composable
 fun PremiumPaywallBlock(viewModel: MainViewModel) {
     val context = LocalContext.current
-    var selectedPlan by remember { mutableStateOf("monthly") } // monthly, annual
-    
+    var selectedPlan by remember { mutableStateOf("monthly") }
+    val isSignedIn = !viewModel.googleEmail.isNullOrBlank()
+
     Surface(
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                text = "ACTIVATE PROFESSIONAL SUBSCRIPTION",
+                text = "GOOGLE PLAY MERCHANT SUBSCRIPTION",
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.primary,
                 letterSpacing = 0.8.sp
             )
             Spacer(modifier = Modifier.height(12.dp))
-            
-            // Plan Selectors
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Monthly Plan
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = if (selectedPlan == "monthly") MaterialTheme.colorScheme.primary.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
                     border = BorderStroke(
                         width = if (selectedPlan == "monthly") 2.dp else 1.dp,
-                        color = if (selectedPlan == "monthly") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
+                        color = if (selectedPlan == "monthly") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
                     ),
                     modifier = Modifier
                         .weight(1f)
                         .clickable { selectedPlan = "monthly" }
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
-                        Text("Monthly Pro", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("Monthly Pro", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text("$4.99/mo", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = MaterialTheme.colorScheme.primary)
-                        Text("Billed monthly", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(viewModel.monthlyPriceLabel, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = MaterialTheme.colorScheme.primary)
+                        Text("30-day Play billing cycle", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                
-                // Annual Plan
+
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = if (selectedPlan == "annual") MaterialTheme.colorScheme.primary.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
                     border = BorderStroke(
                         width = if (selectedPlan == "annual") 2.dp else 1.dp,
-                        color = if (selectedPlan == "annual") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
+                        color = if (selectedPlan == "annual") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -299,81 +605,247 @@ fun PremiumPaywallBlock(viewModel: MainViewModel) {
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Annual Pro", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Annual Pro", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
                             Box(
                                 modifier = Modifier
                                     .background(MaterialTheme.colorScheme.secondary, shape = RoundedCornerShape(4.dp))
                                     .padding(horizontal = 4.dp, vertical = 2.dp)
                             ) {
-                                Text("SAVE 33%", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                Text(
+                                    text = "SAVE 33%",
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondary,
+                                    maxLines = 1
+                                )
                             }
                         }
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text("$39.99/yr", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = MaterialTheme.colorScheme.primary)
-                        Text("Equivalent to $3.33/mo", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(viewModel.yearlyPriceLabel, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = MaterialTheme.colorScheme.primary)
+                        Text("365-day Play billing cycle", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
-            
-            Spacer(modifier = Modifier.height(16.dp))
-            
+
+            Spacer(modifier = Modifier.height(14.dp))
+
             Button(
                 onClick = {
-                    val act = context as? android.app.Activity
-                    if (act != null) {
-                        val productId = if (selectedPlan == "monthly") "premium_sip_monthly" else "premium_sip_annual"
-                        viewModel.billingManager.launchBillingFlow(act, productId)
+                    if (!isSignedIn) {
+                        viewModel.navigateToScreen("GoogleSignIn")
+                    } else {
+                        val act = context as? Activity
+                        if (act != null) {
+                            val productId = if (selectedPlan == "monthly") BillingManager.SKU_MONTHLY else BillingManager.SKU_ANNUAL
+                            viewModel.billingManager.launchBillingFlow(act, productId)
+                        }
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth()
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("subscribe_pro_button")
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(imageVector = Icons.Default.ShoppingCart, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (selectedPlan == "monthly") "SUBSCRIBE FOR $4.99/MONTH" else "SUBSCRIBE FOR $39.99/YEAR",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
-                    )
-                }
+                Icon(imageVector = Icons.Default.ShoppingCart, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (!isSignedIn) {
+                        "Sign In with Google to Subscribe"
+                    } else if (selectedPlan == "monthly") {
+                        "Subscribe via Play (${viewModel.monthlyPriceLabel})"
+                    } else {
+                        "Subscribe via Play (${viewModel.yearlyPriceLabel})"
+                    },
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            
-            Spacer(modifier = Modifier.height(12.dp))
-            
-            // Educational Rule block
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)
-                ),
-                shape = RoundedCornerShape(8.dp)
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            OutlinedButton(
+                onClick = { viewModel.billingManager.queryPurchasesAsync(notifyUserIfEmpty = true) },
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("restore_purchases_button")
             ) {
-                Column(modifier = Modifier.padding(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Info,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("3-Day Play Store Grace Rule Enabled", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Transactions are immediately processed via secure Local Play Billing and automatically acknowledged on-device to prevent automatic refunds/cancellations.",
-                        fontSize = 9.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Icon(imageVector = Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Sync & Restore Validity from Google",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
 }
 
 @Composable
-fun AdEvaluationBlock(viewModel: MainViewModel) {
+fun FreeTierQuotaOverviewCard(viewModel: MainViewModel) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "FREE MODE DAILY & MODULE QUOTAS",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            QuotaMeterRow("Latency & STUN Probes (Today)", viewModel.remainingFreeProbesToday(), FeatureTierCatalog.FREE_DAILY_PROBES_LIMIT)
+            QuotaMeterRow("SIP Packet Inspector Sessions (Today)", viewModel.remainingFreeInspectorToday(), FeatureTierCatalog.FREE_DAILY_INSPECTOR_LIMIT)
+            QuotaMeterRow("PBX Provisions & Config Imports", viewModel.remainingFreePbxImports(), FeatureTierCatalog.FREE_LIFETIME_PBX_IMPORTS_LIMIT)
+        }
+    }
+}
+
+@Composable
+private fun QuotaMeterRow(label: String, remaining: Int, total: Int) {
+    val progress = if (total > 0) (remaining.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "$remaining / $total left",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                color = if (remaining > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+            )
+        }
+        LinearProgressIndicator(
+            progress = { progress },
+            color = if (remaining > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(RoundedCornerShape(2.dp))
+        )
+    }
+}
+
+@Composable
+fun FeatureTierClassificationSection(isPremiumActive: Boolean) {
+    val freeFeatures = remember { FeatureTierCatalog.features.filter { it.tier == FeatureTier.FREE_UNLIMITED } }
+    val limitedFeatures = remember { FeatureTierCatalog.features.filter { it.tier == FeatureTier.FREE_LIMITED } }
+    val proFeatures = remember { FeatureTierCatalog.features.filter { it.tier == FeatureTier.PRO_ONLY } }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = "Free vs. Limited vs. Pro Feature Matrix",
+            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+
+        TierGroupHeader("FREE TIER (UNLIMITED • AD-SUPPORTED)", Color(0xFF10B981))
+        freeFeatures.forEach { FeatureSpecCard(it, isPremiumActive) }
+
+        TierGroupHeader("MAJOR MODULES (LIMITED IN FREE MODE)", Color(0xFFF59E0B))
+        limitedFeatures.forEach { FeatureSpecCard(it, isPremiumActive) }
+
+        TierGroupHeader("PRO SUBSCRIPTION EXCLUSIVES (AD-FREE)", MaterialTheme.colorScheme.primary)
+        proFeatures.forEach { FeatureSpecCard(it, isPremiumActive) }
+    }
+}
+
+@Composable
+private fun TierGroupHeader(title: String, tint: Color) {
+    Text(
+        text = title,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.ExtraBold,
+        color = tint,
+        letterSpacing = 0.8.sp,
+        modifier = Modifier.padding(top = 4.dp)
+    )
+}
+
+@Composable
+private fun FeatureSpecCard(spec: MonetizedFeatureSpec, isPremiumActive: Boolean) {
+    val badgeColor = when (spec.tier) {
+        FeatureTier.FREE_UNLIMITED -> Color(0xFF10B981)
+        FeatureTier.FREE_LIMITED -> Color(0xFFF59E0B)
+        FeatureTier.PRO_ONLY -> MaterialTheme.colorScheme.primary
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        tonalElevation = 1.dp
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = spec.title,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .background(badgeColor.copy(alpha = 0.14f), shape = RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = spec.tier.badgeLabel,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Black,
+                        color = badgeColor,
+                        maxLines = 1
+                    )
+                }
+            }
+            Text(
+                text = spec.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = if (isPremiumActive) "Your Pro Plan: ${spec.proRule}" else "Free: ${spec.freeRule}  •  Pro: ${spec.proRule}",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isPremiumActive) Color(0xFF10B981) else MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+
+@Composable
+fun EvaluationPassCard(viewModel: MainViewModel) {
     val isActive = viewModel.isEvaluationActive
 
     Surface(
@@ -382,7 +854,7 @@ fun AdEvaluationBlock(viewModel: MainViewModel) {
             width = 1.dp,
             color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
         ),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -394,9 +866,9 @@ fun AdEvaluationBlock(viewModel: MainViewModel) {
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (isActive) Icons.Default.CheckCircle else Icons.Default.PlayArrow,
+                        imageVector = if (isActive) Icons.Default.CheckCircle else Icons.Default.Timer,
                         tint = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        contentDescription = "Evaluation"
+                        contentDescription = "Evaluation Pass"
                     )
                 }
 
@@ -404,215 +876,59 @@ fun AdEvaluationBlock(viewModel: MainViewModel) {
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "45-Min Temporary 10-Device evaluation",
+                        text = "45-Min Multi-Line Evaluation",
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    
+
                     if (isActive) {
                         val minutes = viewModel.evaluationTimeLeftSecs / 60
                         val seconds = viewModel.evaluationTimeLeftSecs % 60
-                        val countdown = String.format("%02d:%02d", minutes, seconds)
                         Text(
-                            text = "ACTIVE EVALUATION: $countdown left",
+                            text = String.format(Locale.US, "ACTIVE: %02d:%02d remaining", minutes, seconds),
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.error,
+                            color = MaterialTheme.colorScheme.primary,
                             fontFamily = FontFamily.Monospace
                         )
                     } else {
                         Text(
-                            text = "Status: DEACTIVATED (Max 3 lines restricted)",
+                            text = if (viewModel.isPremiumActive) "Unlocked permanently with Pro" else "Standard 3-line limit active",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             }
- 
-            Spacer(modifier = Modifier.height(14.dp))
- 
+
             if (!isActive && !viewModel.isPremiumActive) {
+                Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = "Need 10 active endpoints simultaneously for validation or QA testing? Watch continuous sponsored material to unlock 10 devices instantly for 45 minutes.",
+                    text = "Need temporary access to all 10 SIP/WSS endpoints for multi-trunk testing? Start a 45-minute evaluation session.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Button(
-                    onClick = { viewModel.showUnlockPromptDialog = true },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    onClick = { viewModel.activateEvaluationPass() },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("activate_evaluation_button")
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(imageVector = Icons.Default.PlayArrow, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("WATCH PRIZED GOOGLE SPONSOR AD (GET 45 MINS)", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                    }
-                }
-            } else if (isActive) {
-                Text(
-                    text = "You have unlocked evaluation! Your test accounts 4 to 10 are fully responsive in settings. After 45 minutes, they will automatically fall back to unregistered statuses.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                Text(
-                    text = "Limitless Premium License is active. Evaluation is unnecessary since all 10 device registers are unlocked permanently.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun UpcomingFeaturePromoCard(
-    icon: ImageVector,
-    title: String,
-    description: String,
-    comingSoonBadge: String
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        tonalElevation = 1.dp
-    ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(imageVector = icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-
-            Spacer(modifier = Modifier.width(14.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(text = title, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    Box(
-                        modifier = Modifier
-                            .background(Color.Gray.copy(alpha = 0.12f), shape = RoundedCornerShape(4.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text(text = comingSoonBadge, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.Gray)
-                    }
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(text = description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-    }
-}
-
-@Composable
-fun GoogleAdMobSimulationOverlay(viewModel: MainViewModel) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.95f))
-            .padding(24.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.Center
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "🏆 GOOGLE SPONSOR AD",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.LightGray,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
-                )
-                IconButton(onClick = { viewModel.dismissAd() }) {
-                    Icon(imageVector = Icons.Default.Close, contentDescription = "Close Ad", tint = Color.White)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(32.dp))
-
-            // Mock video player drawing
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(200.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF1E1E1E))
-                    .border(1.dp, Color.Gray.copy(alpha = 0.3f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = "Video playing",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(64.dp)
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Icon(imageVector = Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Secure SIP Trunking & PBX Gateway Solutions",
+                        text = "Activate 45-Min 10-Line Pass",
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        fontSize = 14.sp
-                    )
-                    Text(
-                        text = "www.telco-carrier-exchange.net",
-                        fontSize = 11.sp,
-                        color = Color.Gray
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
-
-            Spacer(modifier = Modifier.height(28.dp))
-
-            LinearProgressIndicator(
-                progress = { viewModel.adPlayProgress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(CircleShape),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = Color.DarkGray
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            val secondsLeft = ((1.0f - viewModel.adPlayProgress) * 5).toInt()
-            Text(
-                text = if (secondsLeft > 0) "Completing review stream... $secondsLeft seconds remaining" else "Sponsor review completed. Awarding reward!",
-                color = Color.White,
-                fontSize = 13.sp,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(36.dp))
-
-            ElevatedButton(
-                onClick = { viewModel.dismissAd() },
-                colors = ButtonDefaults.elevatedButtonColors(containerColor = Color.DarkGray, contentColor = Color.White)
-            ) {
-                Text("Dismiss Video (Loss of reward)")
             }
         }
     }

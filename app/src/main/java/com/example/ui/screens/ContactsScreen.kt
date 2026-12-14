@@ -18,20 +18,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.Contact
 import com.example.ui.MainViewModel
+import com.example.ui.theme.AeroMonoFontFamily
 
 @Composable
 fun ContactsScreen(
     viewModel: MainViewModel,
     modifier: Modifier = Modifier
 ) {
-    val contactsList by viewModel.contacts.collectAsState()
+    var showFavoritesOnly by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    val contactsList by viewModel.contacts.collectAsStateWithLifecycle()
+    val safePlaceCall = com.example.ui.components.rememberSafeCallLauncher(viewModel)
     var showAddForm by remember { mutableStateOf(false) }
+    var editingContact by remember { mutableStateOf<Contact?>(null) }
+    var pendingDeleteContact by remember { mutableStateOf<Contact?>(null) }
 
     if (showAddForm) {
         BackHandler {
@@ -45,6 +57,7 @@ fun ContactsScreen(
     var inputEmail by remember { mutableStateOf("") }
     var formError by remember { mutableStateOf("") }
 
+    val favoriteCount = remember(contactsList) { contactsList.count { it.isFavorite } }
     val filteredContacts = remember(contactsList, viewModel.searchQuery) {
         if (viewModel.searchQuery.isBlank()) {
             contactsList
@@ -62,6 +75,65 @@ fun ContactsScreen(
             .fillMaxSize()
             .padding(16.dp)
     ) {
+        // Segment switch: All Contacts vs Speed Dial Favorites
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = !showFavoritesOnly,
+                onClick = { showFavoritesOnly = false },
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("contacts_segment_all"),
+                leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                label = {
+                    Text(
+                        text = "Directory (${contactsList.size})",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            )
+            FilterChip(
+                selected = showFavoritesOnly,
+                onClick = {
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
+                    showFavoritesOnly = true
+                    showAddForm = false
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("contacts_segment_favorites"),
+                leadingIcon = { Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                label = {
+                    Text(
+                        text = "Speed Dial ($favoriteCount)",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            )
+        }
+
+        if (showFavoritesOnly) {
+            FavoritesScreen(
+                viewModel = viewModel,
+                embedded = true,
+                modifier = Modifier.fillMaxSize()
+            )
+            return@Column
+        }
+
         // Top section
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -72,15 +144,20 @@ fun ContactsScreen(
                 text = "My Contact Directory",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
 
             Button(
                 onClick = { showAddForm = !showAddForm },
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                modifier = Modifier.height(36.dp)
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("contacts_new_button")
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -92,7 +169,9 @@ fun ContactsScreen(
                     Text(
                         text = if (showAddForm) "Close" else "New Contact",
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -168,6 +247,8 @@ fun ContactsScreen(
                             if (inputName.isBlank() || inputPhone.isBlank()) {
                                 formError = "Name and Phone values cannot be empty!"
                             } else {
+                                focusManager.clearFocus(force = true)
+                                keyboardController?.hide()
                                 viewModel.addNewContact(inputName, inputPhone, inputEmail)
                                 // Clear
                                 inputName = ""
@@ -176,11 +257,13 @@ fun ContactsScreen(
                                 showAddForm = false
                             }
                         },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp),
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                     ) {
-                        Text("SAVE CONTACT", fontWeight = FontWeight.Bold)
+                        Text("SAVE CONTACT", fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
             }
@@ -209,7 +292,7 @@ fun ContactsScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = if (viewModel.searchQuery.isNotEmpty()) "Try re-typing or clearing your search." else "Tap 'New Contact' to save items into SQLite.",
+                        text = if (viewModel.searchQuery.isNotEmpty()) "Try re-typing or clearing your search." else "Tap 'New Contact' to add a phone or SIP contact.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -217,18 +300,112 @@ fun ContactsScreen(
                 }
             }
         } else {
-            // Display as categorized scroll list
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(filteredContacts) { contact ->
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(bottom = 84.dp)
+            ) {
+                items(filteredContacts, key = { it.id }) { contact ->
                     ContactListItem(
                         contact = contact,
-                        onCallClick = { viewModel.placeCall(contact.phone) },
+                        onCallClick = {
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                            safePlaceCall(contact.phone)
+                        },
+                        onEditClick = { editingContact = contact },
                         onFavoriteToggle = { viewModel.toggleContactFavorite(contact) },
-                        onDeleteClick = { viewModel.deleteContact(contact.id) }
+                        onDeleteClick = { pendingDeleteContact = contact }
                     )
                 }
             }
         }
+    }
+
+    editingContact?.let { target ->
+        var editName by remember(target.id) { mutableStateOf(target.name) }
+        var editPhone by remember(target.id) { mutableStateOf(target.phone) }
+        var editEmail by remember(target.id) { mutableStateOf(target.email) }
+        AlertDialog(
+            onDismissRequest = { editingContact = null },
+            title = { Text("Edit Contact", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = editName,
+                        onValueChange = { editName = it },
+                        label = { Text("Display Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editPhone,
+                        onValueChange = { editPhone = it },
+                        label = { Text("Phone Number or SIP URI") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editEmail,
+                        onValueChange = { editEmail = it },
+                        label = { Text("Email Address (Optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.updateContactDetails(target, editName, editPhone, editEmail)
+                        editingContact = null
+                    },
+                    enabled = editName.isNotBlank() && editPhone.isNotBlank(),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("confirm_edit_contact_button")
+                ) {
+                    Text("Save Changes", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { editingContact = null },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    pendingDeleteContact?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteContact = null },
+            title = { Text("Delete Contact?", fontWeight = FontWeight.Bold) },
+            text = { Text("Remove '${target.name}' (${target.phone}) from your directory?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteContact(target.id)
+                        pendingDeleteContact = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("confirm_delete_contact_button")
+                ) {
+                    Text("Delete", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeleteContact = null },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 
@@ -236,11 +413,15 @@ fun ContactsScreen(
 fun ContactListItem(
     contact: Contact,
     onCallClick: () -> Unit,
+    onEditClick: () -> Unit,
     onFavoriteToggle: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        onClick = onEditClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("contact_card_${contact.id}"),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
@@ -281,7 +462,7 @@ fun ContactListItem(
                 )
             }
 
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(12.dp))
 
             // Text column details
             Column(modifier = Modifier.weight(1f)) {
@@ -289,7 +470,9 @@ fun ContactListItem(
                     text = contact.name,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 15.sp,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -302,14 +485,28 @@ fun ContactListItem(
                     Text(
                         text = contact.phone,
                         style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        fontFamily = AeroMonoFontFamily,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (contact.email.isNotBlank()) {
+                    Text(
+                        text = contact.email,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
             // Interactive speed dial toggle (Star icon)
-            IconButton(onClick = onFavoriteToggle) {
+            IconButton(
+                onClick = onFavoriteToggle,
+                modifier = Modifier.size(48.dp)
+            ) {
                 Icon(
                     imageVector = Icons.Default.Star,
                     contentDescription = "Toggle Speed Dial",
@@ -318,11 +515,11 @@ fun ContactListItem(
                 )
             }
 
-            // Direct place call circular orange shortcut
+            // Direct place call circular shortcut
             IconButton(
                 onClick = onCallClick,
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
             ) {
@@ -330,18 +527,19 @@ fun ContactListItem(
                     imageVector = Icons.Default.Call,
                     contentDescription = "Place call",
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.width(4.dp))
-
-            // Delete trash contact button
-            IconButton(onClick = onDeleteClick) {
+            // Delete contact button
+            IconButton(
+                onClick = onDeleteClick,
+                modifier = Modifier.size(48.dp)
+            ) {
                 Icon(
                     imageVector = Icons.Default.Delete,
                     contentDescription = "Delete contact",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                     modifier = Modifier.size(18.dp)
                 )
             }

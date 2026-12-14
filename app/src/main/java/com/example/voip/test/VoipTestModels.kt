@@ -5,7 +5,11 @@ enum class TestDomain(val displayName: String, val description: String) {
     TELEPHONY("Telephony Signaling", "Call setup, Hold/Resume, REFER transfer, Conference & DTMF"),
     MEDIA("Media & Codecs", "Opus, PCMU, PCMA audio pipelines & jitter buffer constraints"),
     NAT_TRAVERSAL("NAT & STUN/ICE", "STUN address discovery, ICE candidates & NAT keep-alives"),
-    PBX_PROVISIONING("PBX Auto-Provision", "ICTPBX REST discovery, token auth & SIPBXGO dialplans")
+    PBX_PROVISIONING("PBX Auto-Provision", "ICTPBX REST discovery, token auth & SIPBXGO dialplans"),
+    PBX_PARSER("PBX Repos", "Asterisk PJSIP, FreeSWITCH Sofia XML & FusionPBX Ingestion"),
+    WEBRTC_WSS("WebRTC & WSS Gate", "Janus WebRTC gateway, LiveKit SFU & Kamailio WSS Bridge"),
+    AI_VOICE("AI Voice IVR", "Pipecat frame processor, Vocode actions & Bolna pipelines"),
+    CALL_CENTER("ACD & Wallboards", "Vicidial wallboard metrics, OpenACD skill routing & Queue dispatch")
 }
 
 enum class TestStatus {

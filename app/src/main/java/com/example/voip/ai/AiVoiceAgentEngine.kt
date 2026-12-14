@@ -49,6 +49,41 @@ object AiVoiceAgentEngine {
         _config.value = newConfig
     }
 
+    suspend fun simulateVoiceTurn(userUtterance: String): String {
+        val currentCfg = _config.value
+        val sttLatency = (38L..52L).random()
+        val llmLatency = (140L..210L).random()
+        val ttsLatency = (50L..75L).random()
+        val rtpLatency = (8L..15L).random()
+
+        kotlinx.coroutines.delay(sttLatency)
+        SpeechAudioBridge.addCaption("Caller", userUtterance)
+
+        kotlinx.coroutines.delay(llmLatency)
+        val responseText = when {
+            userUtterance.contains("balance", ignoreCase = true) ->
+                "Your SIP trunk balance is currently $148.50 with 1,240 prepaid international minutes."
+            userUtterance.contains("trunk", ignoreCase = true) || userUtterance.contains("health", ignoreCase = true) ->
+                "All 3 SIP gateway routes (Asterisk PJSIP, FreeSWITCH, Kamailio) are registered and reporting 0% packet loss."
+            userUtterance.contains("tier", ignoreCase = true) || userUtterance.contains("support", ignoreCase = true) || userUtterance.contains("agent", ignoreCase = true) ->
+                "Routing your call to OpenACD queue: VoIP_Tier2_Engineers with Longest_Idle_Agent strategy."
+            else ->
+                "Received your request via ${currentCfg.engineType.label}. Telephony audio bridge is clear and ready."
+        }
+
+        kotlinx.coroutines.delay(ttsLatency)
+        SpeechAudioBridge.addCaption("AI Assistant", responseText)
+
+        _pipelineMetrics.value = listOf(
+            PipelineStageMetric("STT (${currentCfg.sttProvider})", sttLatency, "OK"),
+            PipelineStageMetric("LLM (${currentCfg.modelName})", llmLatency, "OK"),
+            PipelineStageMetric("TTS (${currentCfg.ttsProvider})", ttsLatency, "OK"),
+            PipelineStageMetric("WebRTC / RTP Packetizer", rtpLatency, "OK")
+        )
+
+        return responseText
+    }
+
     fun getSamplePipecatJson(): String {
         return """
             {
