@@ -51,7 +51,7 @@ object BaresipNativeBridge {
     }
 
     @JvmStatic
-    external fun nativeInit(userAgent: String): Boolean
+    external fun nativeInit(userAgent: String, verifyTls: Boolean): Boolean
 
     @JvmStatic
     external fun nativeShutdown()
@@ -133,13 +133,31 @@ object BaresipNativeBridge {
     private fun escapeParam(value: String): String =
         value.replace("\\", "\\\\").replace("\"", "\\\"")
 
+    internal fun formatHostPort(server: String, port: Int): String {
+        val cleanServer = server.trim()
+        val cleanPort = port.coerceIn(1, 65535)
+        return when {
+            cleanServer.startsWith("[") -> {
+                if (cleanServer.contains("]:")) cleanServer else "$cleanServer:$cleanPort"
+            }
+            cleanServer.count { it == ':' } > 1 -> {
+                // Raw IPv6 literal (e.g. 2001:db8::1)
+                "[$cleanServer]:$cleanPort"
+            }
+            cleanServer.count { it == ':' } == 1 -> {
+                // Already host:port
+                cleanServer
+            }
+            else -> "$cleanServer:$cleanPort"
+        }
+    }
+
     /**
      * Builds a Baresip account line (RFC 3261 AOR + auth + transport + NAT + BSD codecs).
      */
     internal fun buildAccountLine(credentials: ProtocolCredentials): String {
         val user = credentials.username.trim()
-        val domain = credentials.domain.trim()
-        val port = credentials.port.coerceIn(1, 65535)
+        val hostPort = formatHostPort(credentials.domain, credentials.port)
         val transport = credentials.transport.trim().uppercase().ifBlank { "UDP" }
         val extras = credentials.extras
 
@@ -170,12 +188,12 @@ object BaresipNativeBridge {
         }
 
         return buildString {
-            append("<$scheme:$user@$domain:$port;transport=$transportParam>")
+            append("<$scheme:$user@$hostPort;transport=$transportParam>")
             append(";auth_user=\"${escapeParam(user)}\"")
             if (credentials.password.isNotEmpty()) {
                 append(";auth_pass=\"${escapeParam(credentials.password)}\"")
             }
-            append(";outbound=\"<$scheme:$domain:$port;transport=$transportParam>\"")
+            append(";outbound=\"<$scheme:$hostPort;transport=$transportParam>\"")
             append(";regint=$regInt")
             append(";mediaenc=$mediaEnc")
             if (stunEnabled) {

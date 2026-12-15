@@ -22,7 +22,7 @@ class NatTraversalTestSuite {
         val res = VoipTestRunner.testResults.value["NAT-01-STUN-BINDING"]
         assertNotNull(res)
         assertEquals(com.example.voip.test.TestStatus.PASSED, res?.status)
-        assertTrue("STUN server must be mapped", res?.capturedPackets?.any { it.contains("stun.linphone.org") } == true)
+        assertTrue("STUN server must be mapped", res?.capturedPackets?.any { it.contains("stun.l.google.com") } == true)
         assertTrue("Reflexive address must be resolved", res?.capturedPackets?.any { it.contains("198.51.100.42") } == true)
     }
 

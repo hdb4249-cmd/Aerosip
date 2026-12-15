@@ -20,8 +20,8 @@ PREBUILT_ROOT="${ROOT_DIR}/app/src/main/cpp/prebuilt"
 
 OPENSSL_VERSION="${OPENSSL_VERSION:-3.3.2}"
 OPUS_VERSION="${OPUS_VERSION:-1.5.2}"
-RE_VERSION="${RE_VERSION:-v3.17.0}"
-BARESIP_VERSION="${BARESIP_VERSION:-v3.17.0}"
+RE_TAG="${RE_TAG:-${RE_VERSION:-v4.13.0}}"
+BARESIP_TAG="${BARESIP_TAG:-${BARESIP_VERSION:-v4.13.0}}"
 ANDROID_API="${ANDROID_API:-24}"
 ABIS=(${ABIS:-arm64-v8a armeabi-v7a x86_64})
 
@@ -69,13 +69,13 @@ fetch_sources() {
     fi
 
     if [[ ! -d "${BUILD_ROOT}/src/re" ]]; then
-        echo "==> Cloning libre ${RE_VERSION} (BSD-3-Clause)..."
-        git clone --depth 1 --branch "${RE_VERSION}" https://github.com/baresip/re.git "${BUILD_ROOT}/src/re"
+        echo "==> Cloning libre ${RE_TAG} (BSD-3-Clause)..."
+        git clone --depth 1 --branch "${RE_TAG}" https://github.com/baresip/re.git "${BUILD_ROOT}/src/re"
     fi
 
     if [[ ! -d "${BUILD_ROOT}/src/baresip" ]]; then
-        echo "==> Cloning baresip ${BARESIP_VERSION} (BSD-3-Clause)..."
-        git clone --depth 1 --branch "${BARESIP_VERSION}" https://github.com/baresip/baresip.git "${BUILD_ROOT}/src/baresip"
+        echo "==> Cloning baresip ${BARESIP_TAG} (BSD-3-Clause)..."
+        git clone --depth 1 --branch "${BARESIP_TAG}" https://github.com/baresip/baresip.git "${BUILD_ROOT}/src/baresip"
     fi
 }
 
@@ -135,7 +135,7 @@ build_for_abi() {
     cmake --install "${WORK}/opus"
 
     echo "============================================================"
-    echo "==> Building libre ${RE_VERSION} for ${ABI}"
+    echo "==> Building libre ${RE_TAG} for ${ABI}"
     echo "============================================================"
     cmake -S "${BUILD_ROOT}/src/re" -B "${WORK}/re" \
         -DCMAKE_TOOLCHAIN_FILE="${ANDROID_NDK_HOME}/build/cmake/android.toolchain.cmake" \
@@ -158,10 +158,10 @@ build_for_abi() {
     cmake --install "${WORK}/re"
 
     echo "============================================================"
-    echo "==> Building baresip ${BARESIP_VERSION} (BSD-only static modules) for ${ABI}"
+    echo "==> Building baresip ${BARESIP_TAG} (BSD-only static modules) for ${ABI}"
     echo "============================================================"
     # Strictly permissive module allow-list (NO bcg729, NO ffmpeg/avcodec, NO libsndfile, NO zrtp)
-    local BSD_MODULES="aaudio;account;contact;debug_cmd;dtls_srtp;g711;g722;ice;menu;natpmp;opus;srtp;stun;turn"
+    local BSD_MODULES="aaudio;account;auconv;auresamp;contact;debug_cmd;dtls_srtp;g711;g722;ice;menu;natpmp;opus;srtp;stun;turn"
     cmake -S "${BUILD_ROOT}/src/baresip" -B "${WORK}/baresip" \
         -DCMAKE_TOOLCHAIN_FILE="${ANDROID_NDK_HOME}/build/cmake/android.toolchain.cmake" \
         -DANDROID_ABI="${ABI}" \

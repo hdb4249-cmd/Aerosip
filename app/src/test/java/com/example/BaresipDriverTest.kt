@@ -114,7 +114,7 @@ class BaresipDriverTest {
     fun buildsValidBaresipAorWithTlsSrtpAndIce() {
         val aor = BaresipProtocolDriver.buildBaresipAor(
             username = "1001",
-            password = "secret",
+            password = "sec;ret\"pw",
             server = "pbx.example.com",
             port = 5061,
             transport = "TLS",
@@ -123,8 +123,46 @@ class BaresipDriverTest {
             useSrtp = true
         )
         assertTrue(aor.contains("<sip:1001@pbx.example.com:5061;transport=tls>"))
-        assertTrue(aor.contains(";auth_user=1001;auth_pass=secret"))
+        assertTrue(aor.contains(";auth_user=\"1001\";auth_pass=\"sec;ret\\\"pw\""))
         assertTrue(aor.contains(";mediaenc=srtp-mand"))
         assertTrue(aor.contains(";medianat=ice;stunserver=stun:stun.l.google.com:19302"))
+    }
+
+    @Test
+    fun formatsIpv6LiteralsAndExistingHostPortSafelyInBaresipAor() {
+        val rawIpv6Aor = BaresipProtocolDriver.buildBaresipAor(
+            username = "1001",
+            password = "pw",
+            server = "2001:db8::1",
+            port = 5061,
+            transport = "TLS"
+        )
+        assertTrue(rawIpv6Aor.startsWith("<sip:1001@[2001:db8::1]:5061;transport=tls>"))
+
+        val bracketedIpv6Aor = BaresipProtocolDriver.buildBaresipAor(
+            username = "1001",
+            password = "pw",
+            server = "[2001:db8::1]:5065",
+            port = 5061,
+            transport = "UDP"
+        )
+        assertTrue(bracketedIpv6Aor.startsWith("<sip:1001@[2001:db8::1]:5065;transport=udp>"))
+
+        val explicitHostPortAor = BaresipProtocolDriver.buildBaresipAor(
+            username = "1001",
+            password = "pw",
+            server = "pbx.example.com:5080",
+            port = 5060,
+            transport = "TCP"
+        )
+        assertTrue(explicitHostPortAor.startsWith("<sip:1001@pbx.example.com:5080;transport=tcp>"))
+    }
+
+    @Test
+    fun sipCredentialCipherIsolatesJvmTestPrefixFromKeystorePrefix() {
+        val encrypted = com.example.data.SipCredentialCipher.encrypt("My;Secret#Pass")
+        assertTrue(encrypted.startsWith("enc:v1:jvm:"))
+        assertTrue(com.example.data.SipCredentialCipher.isEncrypted(encrypted))
+        assertEquals("My;Secret#Pass", com.example.data.SipCredentialCipher.decrypt(encrypted))
     }
 }

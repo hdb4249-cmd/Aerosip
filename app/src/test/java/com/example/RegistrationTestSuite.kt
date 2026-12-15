@@ -57,7 +57,7 @@ class RegistrationTestSuite {
         assertEquals(com.example.voip.test.TestStatus.PASSED, res?.status)
 
         val username = "testuser"
-        val realm = "pbx.linphone.org"
+        val realm = "pbx.aerosip.example"
         val password = "secretPassword"
         val ha1 = MessageDigest.getInstance("MD5")
             .digest("$username:$realm:$password".toByteArray())

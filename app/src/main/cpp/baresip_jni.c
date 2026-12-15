@@ -17,6 +17,7 @@
 
 #include <jni.h>
 #include <android/log.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -24,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <re.h>
 #include <baresip.h>
@@ -59,13 +61,25 @@ static jmethodID g_mid_on_trace = NULL;
 
 static pthread_t g_re_thread;
 static pthread_mutex_t g_lifecycle_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_ready_cond = PTHREAD_COND_INITIALIZER;
+static int g_init_status = 0; /* 0 = pending, 1 = ready, -1 = failed */
 static atomic_bool g_engine_running = false;
 static atomic_bool g_thread_started = false;
+static atomic_bool g_verify_tls = true;
 static char g_user_agent[128] = "AeroSIP-Softphone/1.0";
+
+static void signal_init_status(int status) {
+    pthread_mutex_lock(&g_lifecycle_mutex);
+    g_init_status = status;
+    pthread_cond_broadcast(&g_ready_cond);
+    pthread_mutex_unlock(&g_lifecycle_mutex);
+}
 
 /* ============================================================================
  * Pure-C Proprietary WAV Recorder aufilt (Zero LGPL libsndfile)
  * ============================================================================ */
+
+#define WAV_TX_RING_SAMPLES 16000
 
 typedef struct {
     pthread_mutex_t lock;
@@ -75,6 +89,10 @@ typedef struct {
     uint16_t channels;
     uint32_t data_bytes;
     char path[512];
+    int16_t tx_buf[WAV_TX_RING_SAMPLES];
+    size_t tx_read_idx;
+    size_t tx_write_idx;
+    size_t tx_avail;
 } wav_recorder_state_t;
 
 static wav_recorder_state_t g_wav_rec = {
@@ -84,7 +102,10 @@ static wav_recorder_state_t g_wav_rec = {
     .sample_rate = 16000,
     .channels = 1,
     .data_bytes = 0,
-    .path = {0}
+    .path = {0},
+    .tx_read_idx = 0,
+    .tx_write_idx = 0,
+    .tx_avail = 0
 };
 
 static void wav_write_le16(uint8_t *buf, uint16_t v) {
@@ -140,6 +161,9 @@ static int wav_recorder_start(const char *file_path, uint32_t sample_rate) {
     g_wav_rec.sample_rate = (sample_rate >= 8000 && sample_rate <= 48000) ? sample_rate : 16000;
     g_wav_rec.channels = 1;
     g_wav_rec.data_bytes = 0;
+    g_wav_rec.tx_read_idx = 0;
+    g_wav_rec.tx_write_idx = 0;
+    g_wav_rec.tx_avail = 0;
     snprintf(g_wav_rec.path, sizeof(g_wav_rec.path), "%s", file_path);
     wav_write_header(g_wav_rec.fp, g_wav_rec.sample_rate, g_wav_rec.channels, 0);
     g_wav_rec.active = true;
@@ -150,6 +174,9 @@ static int wav_recorder_start(const char *file_path, uint32_t sample_rate) {
 static void wav_recorder_stop(void) {
     pthread_mutex_lock(&g_wav_rec.lock);
     g_wav_rec.active = false;
+    g_wav_rec.tx_read_idx = 0;
+    g_wav_rec.tx_write_idx = 0;
+    g_wav_rec.tx_avail = 0;
     if (g_wav_rec.fp) {
         wav_write_header(g_wav_rec.fp, g_wav_rec.sample_rate, g_wav_rec.channels, g_wav_rec.data_bytes);
         fflush(g_wav_rec.fp);
@@ -159,9 +186,34 @@ static void wav_recorder_stop(void) {
     pthread_mutex_unlock(&g_wav_rec.lock);
 }
 
-static void wav_recorder_append_pcm(const struct auframe *af) {
+/* Buffer local microphone (TX) PCM into circular ring buffer for mixing on RX cadence */
+static void wav_recorder_push_tx(const struct auframe *af) {
     if (!af || !af->sampv || af->sampc == 0) return;
     if (af->fmt != AUFMT_S16LE) return;
+
+    const int16_t *src = (const int16_t *)af->sampv;
+    pthread_mutex_lock(&g_wav_rec.lock);
+    if (g_wav_rec.active && g_wav_rec.fp) {
+        for (size_t i = 0; i < af->sampc; i++) {
+            if (g_wav_rec.tx_avail == WAV_TX_RING_SAMPLES) {
+                g_wav_rec.tx_read_idx = (g_wav_rec.tx_read_idx + 1) % WAV_TX_RING_SAMPLES;
+                g_wav_rec.tx_avail--;
+            }
+            g_wav_rec.tx_buf[g_wav_rec.tx_write_idx] = src[i];
+            g_wav_rec.tx_write_idx = (g_wav_rec.tx_write_idx + 1) % WAV_TX_RING_SAMPLES;
+            g_wav_rec.tx_avail++;
+        }
+    }
+    pthread_mutex_unlock(&g_wav_rec.lock);
+}
+
+/* Mix remote RX + buffered local TX sample-by-sample (clamped S16LE) at 1.0x playback speed */
+static void wav_recorder_mix_rx_and_write(const struct auframe *af) {
+    if (!af || !af->sampv || af->sampc == 0) return;
+    if (af->fmt != AUFMT_S16LE) return;
+
+    const int16_t *rx = (const int16_t *)af->sampv;
+    int16_t mixed[4096];
 
     pthread_mutex_lock(&g_wav_rec.lock);
     if (g_wav_rec.active && g_wav_rec.fp) {
@@ -169,51 +221,82 @@ static void wav_recorder_append_pcm(const struct auframe *af) {
             g_wav_rec.sample_rate = af->srate;
             g_wav_rec.channels = (af->ch == 2) ? 2 : 1;
         }
-        size_t bytes = af->sampc * sizeof(int16_t);
-        size_t written = fwrite(af->sampv, 1, bytes, g_wav_rec.fp);
-        g_wav_rec.data_bytes += (uint32_t)written;
+        size_t remaining = af->sampc;
+        size_t offset = 0;
+        while (remaining > 0) {
+            size_t chunk = remaining > 4096 ? 4096 : remaining;
+            for (size_t i = 0; i < chunk; i++) {
+                int32_t tx_sample = 0;
+                if (g_wav_rec.tx_avail > 0) {
+                    tx_sample = (int32_t)g_wav_rec.tx_buf[g_wav_rec.tx_read_idx];
+                    g_wav_rec.tx_read_idx = (g_wav_rec.tx_read_idx + 1) % WAV_TX_RING_SAMPLES;
+                    g_wav_rec.tx_avail--;
+                }
+                int32_t sum = (int32_t)rx[offset + i] + tx_sample;
+                if (sum > 32767) sum = 32767;
+                if (sum < -32768) sum = -32768;
+                mixed[i] = (int16_t)sum;
+            }
+            size_t written_samples = fwrite(mixed, sizeof(int16_t), chunk, g_wav_rec.fp);
+            g_wav_rec.data_bytes += (uint32_t)(written_samples * sizeof(int16_t));
+            offset += chunk;
+            remaining -= chunk;
+        }
     }
     pthread_mutex_unlock(&g_wav_rec.lock);
 }
 
-struct wav_aufilt_st {
-    struct aufilt_enc_st enc;
-    struct aufilt_dec_st dec;
+/* Keep aufilt_enc_st and aufilt_dec_st at byte offset 0 in separate structs so
+ * libre's mem_deref(*stp) always receives the exact base pointer returned by mem_zalloc(). */
+struct wav_enc_st {
+    struct aufilt_enc_st af; /* offset 0 */
+    uint32_t srate;
+    uint16_t ch;
+};
+
+struct wav_dec_st {
+    struct aufilt_dec_st af; /* offset 0 */
+    uint32_t srate;
+    uint16_t ch;
 };
 
 static int wav_enc_update(struct aufilt_enc_st **stp, void **ctx,
                           const struct aufilt *af, struct aufilt_prm *prm,
                           const struct audio *au) {
-    (void)ctx; (void)af; (void)prm; (void)au;
+    (void)ctx; (void)af; (void)au;
     if (!stp) return EINVAL;
     if (*stp) return 0;
-    struct wav_aufilt_st *st = mem_zalloc(sizeof(*st), NULL);
+    struct wav_enc_st *st = mem_zalloc(sizeof(*st), NULL);
     if (!st) return ENOMEM;
-    *stp = &st->enc;
+    st->srate = prm ? prm->srate : 16000;
+    st->ch = prm ? (uint16_t)prm->ch : 1;
+    *stp = &st->af;
     return 0;
 }
 
 static int wav_dec_update(struct aufilt_dec_st **stp, void **ctx,
                           const struct aufilt *af, struct aufilt_prm *prm,
                           const struct audio *au) {
-    (void)ctx; (void)af; (void)prm; (void)au;
+    (void)ctx; (void)af; (void)au;
     if (!stp) return EINVAL;
     if (*stp) return 0;
-    struct wav_aufilt_st *st = mem_zalloc(sizeof(*st), NULL);
+    struct wav_dec_st *st = mem_zalloc(sizeof(*st), NULL);
     if (!st) return ENOMEM;
-    *stp = &st->dec;
+    st->srate = prm ? prm->srate : 16000;
+    st->ch = prm ? (uint16_t)prm->ch : 1;
+    *stp = &st->af;
     return 0;
 }
 
 static int wav_enc_handler(struct aufilt_enc_st *st, struct auframe *af) {
     (void)st;
-    wav_recorder_append_pcm(af);
+    wav_recorder_push_tx(af);
     return 0;
 }
 
 static int wav_dec_handler(struct aufilt_dec_st *st, struct auframe *af) {
     (void)st;
-    wav_recorder_append_pcm(af);
+    wav_recorder_mix_rx_and_write(af);
     return 0;
 }
 
@@ -352,62 +435,100 @@ static void sip_trace_handler(bool tx, enum sip_transp tp, const struct sa *src,
     free(buf);
 }
 
+/* Explicitly map Baresip enum bevent_ev to fixed AeroSIP integer IDs so ordinal
+ * shifts across Baresip versions can never silently misroute JNI callbacks. */
+static int map_bevent_to_aerosip_id(enum bevent_ev ev, const struct call *call) {
+    switch (ev) {
+        case BEVENT_REGISTERING:     return REG_EVENT_REGISTERING;
+        case BEVENT_REGISTER_OK:     return REG_EVENT_REGISTERED;
+        case BEVENT_REGISTER_FAIL:   return REG_EVENT_FAILED;
+        case BEVENT_UNREGISTERING:   return REG_EVENT_UNREGISTERED;
+        case BEVENT_CALL_INCOMING:   return CALL_EVENT_INCOMING;
+        case BEVENT_CALL_OUTGOING:   return CALL_EVENT_OUTGOING;
+        case BEVENT_CALL_RINGING:
+        case BEVENT_CALL_PROGRESS:   return CALL_EVENT_RINGING;
+        case BEVENT_CALL_ESTABLISHED: return CALL_EVENT_ESTABLISHED;
+        case BEVENT_CALL_HOLD:       return CALL_EVENT_REMOTE_HOLD;
+        case BEVENT_CALL_RESUME:     return CALL_EVENT_REMOTE_RES;
+        case BEVENT_CALL_REMOTE_SDP:
+            if (!call) return 0;
+            return call_is_onhold(call) ? CALL_EVENT_REMOTE_HOLD : CALL_EVENT_REMOTE_RES;
+        case BEVENT_CALL_TRANSFER:   return CALL_EVENT_TRANSFER;
+        case BEVENT_CALL_CLOSED:     return CALL_EVENT_CLOSED;
+        default:                     return 0;
+    }
+}
+
 static void baresip_event_handler(enum bevent_ev ev, struct bevent *event, void *arg) {
     (void)arg;
     struct ua *ua = bevent_get_ua(event);
     struct call *call = bevent_get_call(event);
     const char *txt = bevent_get_text(event);
+    int mapped_id = map_bevent_to_aerosip_id(ev, call);
 
-    switch (ev) {
-        case BEVENT_REGISTERING:
+    switch (mapped_id) {
+        case REG_EVENT_REGISTERING:
             emit_reg_event(ua, REG_EVENT_REGISTERING, txt ? txt : "Registering...");
             break;
-        case BEVENT_REGISTER_OK:
+        case REG_EVENT_REGISTERED:
             emit_reg_event(ua, REG_EVENT_REGISTERED, txt ? txt : "200 OK");
             break;
-        case BEVENT_REGISTER_FAIL:
+        case REG_EVENT_FAILED:
             emit_reg_event(ua, REG_EVENT_FAILED, txt ? txt : "Registration failed");
             break;
-        case BEVENT_UNREGISTERING:
+        case REG_EVENT_UNREGISTERED:
             emit_reg_event(ua, REG_EVENT_UNREGISTERED, txt ? txt : "Unregistered");
             break;
-        case BEVENT_CALL_INCOMING:
+        case CALL_EVENT_INCOMING:
             emit_call_event(ua, call, CALL_EVENT_INCOMING,
                             call ? call_peeruri(call) : "",
                             call ? call_peername(call) : "",
                             call ? call_has_video(call) : false,
                             txt ? txt : "Incoming");
             break;
-        case BEVENT_CALL_OUTGOING:
+        case CALL_EVENT_OUTGOING:
             emit_call_event(ua, call, CALL_EVENT_OUTGOING,
                             call ? call_peeruri(call) : "",
                             call ? call_peername(call) : "",
                             call ? call_has_video(call) : false,
                             txt ? txt : "Outgoing");
             break;
-        case BEVENT_CALL_RINGING:
-        case BEVENT_CALL_PROGRESS:
+        case CALL_EVENT_RINGING:
             emit_call_event(ua, call, CALL_EVENT_RINGING,
                             call ? call_peeruri(call) : "",
                             call ? call_peername(call) : "",
                             call ? call_has_video(call) : false,
                             txt ? txt : "180 Ringing");
             break;
-        case BEVENT_CALL_ESTABLISHED:
+        case CALL_EVENT_ESTABLISHED:
             emit_call_event(ua, call, CALL_EVENT_ESTABLISHED,
                             call ? call_peeruri(call) : "",
                             call ? call_peername(call) : "",
                             call ? call_has_video(call) : false,
                             txt ? txt : "200 OK");
             break;
-        case BEVENT_CALL_REMOTE_SDP:
-            if (call && call_is_onhold(call)) {
-                emit_call_event(ua, call, CALL_EVENT_REMOTE_HOLD,
-                                call_peeruri(call), call_peername(call),
-                                call_has_video(call), "Remote Hold");
-            }
+        case CALL_EVENT_REMOTE_HOLD:
+            emit_call_event(ua, call, CALL_EVENT_REMOTE_HOLD,
+                            call ? call_peeruri(call) : "",
+                            call ? call_peername(call) : "",
+                            call ? call_has_video(call) : false,
+                            "Remote Hold");
             break;
-        case BEVENT_CALL_CLOSED:
+        case CALL_EVENT_REMOTE_RES:
+            emit_call_event(ua, call, CALL_EVENT_REMOTE_RES,
+                            call ? call_peeruri(call) : "",
+                            call ? call_peername(call) : "",
+                            call ? call_has_video(call) : false,
+                            "Remote Resumed");
+            break;
+        case CALL_EVENT_TRANSFER:
+            emit_call_event(ua, call, CALL_EVENT_TRANSFER,
+                            call ? call_peeruri(call) : "",
+                            call ? call_peername(call) : "",
+                            call ? call_has_video(call) : false,
+                            txt ? txt : "Transfer");
+            break;
+        case CALL_EVENT_CLOSED:
             wav_recorder_stop();
             emit_call_event(ua, call, CALL_EVENT_CLOSED,
                             call ? call_peeruri(call) : "",
@@ -430,19 +551,28 @@ static void *baresip_main_thread(void *arg) {
     if (err) {
         LOGE("libre_init failed: %d", err);
         atomic_store(&g_engine_running, false);
+        signal_init_status(-1);
         return NULL;
     }
 
     re_thread_async_init(4);
 
-    static const char default_conf[] =
+    char default_conf[1024];
+    int conf_len = snprintf(
+        default_conf,
+        sizeof(default_conf),
         "poll_method             epoll\n"
         "sip_listen              0.0.0.0:0\n"
+        "sip_verify_server       %s\n"
         "audio_player            aaudio\n"
         "audio_source            aaudio\n"
         "audio_alert             aaudio\n"
         "audio_buffer            20-160\n"
         "audio_jitter_buffer_ms  40-160\n"
+        "module                  account.so\n"
+        "module                  contact.so\n"
+        "module                  auconv.so\n"
+        "module                  auresamp.so\n"
         "module                  g711.so\n"
         "module                  g722.so\n"
         "module                  opus.so\n"
@@ -451,18 +581,26 @@ static void *baresip_main_thread(void *arg) {
         "module                  dtls_srtp.so\n"
         "module                  stun.so\n"
         "module                  turn.so\n"
-        "module                  ice.so\n";
+        "module                  ice.so\n"
+        "module                  natpmp.so\n",
+        atomic_load(&g_verify_tls) ? "yes" : "no"
+    );
 
-    err = conf_configure_buf((const uint8_t *)default_conf, sizeof(default_conf) - 1);
-    if (err) {
-        LOGW("conf_configure_buf returned %d", err);
+    if (conf_len > 0) {
+        size_t len = (size_t)conf_len < sizeof(default_conf) ? (size_t)conf_len : sizeof(default_conf) - 1;
+        err = conf_configure_buf((const uint8_t *)default_conf, len);
+        if (err) {
+            LOGW("conf_configure_buf returned %d", err);
+        }
     }
 
     err = baresip_init(conf_config());
     if (err) {
         LOGE("baresip_init failed: %d", err);
+        re_thread_async_close();
         libre_close();
         atomic_store(&g_engine_running, false);
+        signal_init_status(-1);
         return NULL;
     }
 
@@ -470,9 +608,23 @@ static void *baresip_main_thread(void *arg) {
     if (err) {
         LOGE("ua_init failed: %d", err);
         baresip_close();
+        re_thread_async_close();
         libre_close();
         atomic_store(&g_engine_running, false);
+        signal_init_status(-1);
         return NULL;
+    }
+
+    /* Load statically compiled BSD/Apache modules explicitly so they register
+     * even when no external ~/.baresip/config file exists on Android. */
+    conf_modules();
+    static const char *kModules[] = {
+        "account", "contact", "aaudio", "g711", "g722", "opus",
+        "stun", "turn", "ice", "srtp", "dtls_srtp", "natpmp",
+        "auconv", "auresamp", NULL
+    };
+    for (int i = 0; kModules[i] != NULL; i++) {
+        module_load(".", kModules[i]);
     }
 
     /* Register AeroSIP's pure-C BSD WAV recording filter */
@@ -485,6 +637,7 @@ static void *baresip_main_thread(void *arg) {
     }
 
     atomic_store(&g_engine_running, true);
+    signal_init_status(1);
     LOGI("Baresip + libre engine started (BSD-3-Clause)");
 
     re_main(NULL);
@@ -496,6 +649,7 @@ static void *baresip_main_thread(void *arg) {
     aufilt_unregister(&g_aerosip_wav_filt);
     ua_stop_all(true);
     ua_close();
+    mod_close();
     baresip_close();
     re_thread_async_close();
     libre_close();
@@ -529,14 +683,26 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_example_voip_BaresipNativeBridge_nativeInit(JNIEnv *env, jclass clazz, jstring jUserAgent) {
+Java_com_example_voip_BaresipNativeBridge_nativeInit(
+    JNIEnv *env, jclass clazz, jstring jUserAgent, jboolean jVerifyTls
+) {
     (void)clazz;
     pthread_mutex_lock(&g_lifecycle_mutex);
     if (atomic_load(&g_thread_started)) {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_sec += 3;
+        while (g_init_status == 0) {
+            if (pthread_cond_timedwait(&g_ready_cond, &g_lifecycle_mutex, &ts) == ETIMEDOUT) {
+                break;
+            }
+        }
+        bool ready = (g_init_status == 1) && atomic_load(&g_engine_running);
         pthread_mutex_unlock(&g_lifecycle_mutex);
-        return JNI_TRUE;
+        return ready ? JNI_TRUE : JNI_FALSE;
     }
 
+    atomic_store(&g_verify_tls, jVerifyTls ? true : false);
     if (jUserAgent) {
         const char *ua_str = (*env)->GetStringUTFChars(env, jUserAgent, NULL);
         if (ua_str) {
@@ -545,12 +711,37 @@ Java_com_example_voip_BaresipNativeBridge_nativeInit(JNIEnv *env, jclass clazz, 
         }
     }
 
+    g_init_status = 0;
     int rc = pthread_create(&g_re_thread, NULL, baresip_main_thread, NULL);
-    if (rc == 0) {
-        atomic_store(&g_thread_started, true);
+    if (rc != 0) {
+        pthread_mutex_unlock(&g_lifecycle_mutex);
+        return JNI_FALSE;
+    }
+    atomic_store(&g_thread_started, true);
+
+    /* Block until baresip_main_thread finishes libre_init/baresip_init/ua_init
+     * and sets g_engine_running = true (up to 3s timeout), preventing first-REGISTER races. */
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += 3;
+    while (g_init_status == 0) {
+        int wrc = pthread_cond_timedwait(&g_ready_cond, &g_lifecycle_mutex, &ts);
+        if (wrc == ETIMEDOUT) {
+            LOGE("Timed out waiting for Baresip engine startup");
+            break;
+        }
+    }
+
+    bool ready = (g_init_status == 1) && atomic_load(&g_engine_running);
+    if (!ready && g_init_status == -1) {
+        pthread_mutex_unlock(&g_lifecycle_mutex);
+        pthread_join(g_re_thread, NULL);
+        pthread_mutex_lock(&g_lifecycle_mutex);
+        atomic_store(&g_thread_started, false);
+        g_init_status = 0;
     }
     pthread_mutex_unlock(&g_lifecycle_mutex);
-    return (rc == 0) ? JNI_TRUE : JNI_FALSE;
+    return ready ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL
@@ -563,8 +754,11 @@ Java_com_example_voip_BaresipNativeBridge_nativeShutdown(JNIEnv *env, jclass cla
             re_cancel();
             re_thread_leave();
         }
+        pthread_mutex_unlock(&g_lifecycle_mutex);
         pthread_join(g_re_thread, NULL);
+        pthread_mutex_lock(&g_lifecycle_mutex);
         atomic_store(&g_thread_started, false);
+        g_init_status = 0;
     }
     pthread_mutex_unlock(&g_lifecycle_mutex);
 }

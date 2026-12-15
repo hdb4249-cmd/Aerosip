@@ -5,6 +5,20 @@ plugins {
   alias(libs.plugins.roborazzi)
 }
 
+val supportedAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+val availablePrebuiltAbis = supportedAbis.filter { abi ->
+  file("src/main/cpp/prebuilt/$abi/lib/libbaresip.a").exists()
+}
+val hasPrebuiltBaresip = availablePrebuiltAbis.isNotEmpty()
+
+// Fail loudly if building a Release APK/AAB without native Baresip libraries
+val isReleaseTask = gradle.startParameter.taskNames.any {
+  it.contains("Release", ignoreCase = true)
+}
+if (isReleaseTask && !hasPrebuiltBaresip) {
+  error("Missing prebuilt Baresip static libs in app/src/main/cpp/prebuilt/<abi>/lib/libbaresip.a. Run scripts/build_baresip_android.sh before building a Release binary.")
+}
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -18,13 +32,9 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-    val prebuiltRoot = file("src/main/cpp/prebuilt")
-    val availableAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64").filter { abi ->
-      file("${prebuiltRoot}/${abi}/lib/libbaresip.a").exists()
-    }
-    if (availableAbis.isNotEmpty()) {
+    if (hasPrebuiltBaresip) {
       ndk {
-        abiFilters += availableAbis
+        abiFilters += availablePrebuiltAbis
       }
       externalNativeBuild {
         cmake {
@@ -77,11 +87,7 @@ android {
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
 
-  val baresipPrebuiltDir = file("src/main/cpp/prebuilt")
-  val hasBaresipPrebuilts = listOf("arm64-v8a", "armeabi-v7a", "x86_64").any { abi ->
-    file("${baresipPrebuiltDir}/${abi}/lib/libbaresip.a").exists()
-  }
-  if (hasBaresipPrebuilts) {
+  if (hasPrebuiltBaresip) {
     externalNativeBuild {
       cmake {
         path = file("src/main/cpp/CMakeLists.txt")

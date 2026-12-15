@@ -46,12 +46,16 @@ internal object BaresipCoreHost {
         return match?.groupValues?.getOrNull(1)?.uppercase() ?: fallback
     }
 
-    fun ensureEngineStartedLocked(userAgent: String, transport: String): Boolean {
+    fun ensureEngineStartedLocked(
+        userAgent: String,
+        transport: String,
+        verifyTls: Boolean = true
+    ): Boolean {
         lastActiveTransport = transport
         if (!BaresipNativeBridge.isNativeLibraryLoaded) return false
         if (engineInitialized) return true
         val ok = try {
-            BaresipNativeBridge.nativeInit(userAgent.ifBlank { "AeroSIP-Softphone/1.0" })
+            BaresipNativeBridge.nativeInit(userAgent.ifBlank { "AeroSIP-Softphone/1.0" }, verifyTls)
         } catch (_: Throwable) {
             false
         }
@@ -253,8 +257,7 @@ class BaresipProtocolDriver(
             regInt: Int = 300
         ): String {
             val cleanUser = username.trim()
-            val cleanServer = server.trim()
-            val cleanPort = port.coerceIn(1, 65535)
+            val hostPort = BaresipNativeBridge.formatHostPort(server, port)
             val normalizedTransport = transport.trim().uppercase().ifBlank { "UDP" }
             val transportParam = when (normalizedTransport) {
                 "TCP" -> "tcp"
@@ -263,11 +266,13 @@ class BaresipProtocolDriver(
                 "WS" -> "ws"
                 else -> "udp"
             }
+            val escapedUser = cleanUser.replace("\\", "\\\\").replace("\"", "\\\"")
+            val escapedPass = password.replace("\\", "\\\\").replace("\"", "\\\"")
             return buildString {
-                append("<sip:$cleanUser@$cleanServer:$cleanPort;transport=$transportParam>")
-                append(";auth_user=$cleanUser")
+                append("<sip:$cleanUser@$hostPort;transport=$transportParam>")
+                append(";auth_user=\"").append(escapedUser).append("\"")
                 if (password.isNotEmpty()) {
-                    append(";auth_pass=$password")
+                    append(";auth_pass=\"").append(escapedPass).append("\"")
                 }
                 if (!outboundProxy.isNullOrBlank()) {
                     val proxy = outboundProxy.trim()
@@ -410,7 +415,8 @@ class BaresipProtocolDriver(
                     return@withContext
                 }
 
-                val started = BaresipCoreHost.ensureEngineStartedLocked(uaHeader, currentTransport)
+                val verifyTls = credentials.extras["verify_tls"]?.toBooleanStrictOrNull() ?: true
+                val started = BaresipCoreHost.ensureEngineStartedLocked(uaHeader, currentTransport, verifyTls)
                 if (!started) {
                     lastErrorMessage = "Unable to initialize Baresip native SIP engine."
                     _state.value = RegistrationState.FAILED

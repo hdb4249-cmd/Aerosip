@@ -159,7 +159,7 @@ object VoipTestRunner {
             id = "NAT-01-STUN-BINDING",
             domain = TestDomain.NAT_TRAVERSAL,
             title = "STUN Server Public Binding Discovery",
-            description = "Verifies STUN server configuration (stun.linphone.org) and public reflexive IP mapping in Contact.",
+            description = "Verifies STUN server configuration (stun.l.google.com) and public reflexive IP mapping in Contact.",
             transportOrProtocol = "STUN (RFC 5389)",
             expectedOutcome = "Public IP/port mapped into SIP Contact and SDP connection address."
         ),
@@ -383,10 +383,10 @@ object VoipTestRunner {
             "REG-01-UDP-MD5" -> {
                 val driver = ProtocolEngineFactory.createDriver("SIP", "UDP", context)
                 val testRegister = """
-                    REGISTER sip:pbx.linphone.org:5060 SIP/2.0
+                    REGISTER sip:pbx.aerosip.example:5060 SIP/2.0
                     Via: SIP/2.0/UDP 192.168.1.105:5060;branch=z9hG4bK-udp-reg-01
-                    From: <sip:testuser@pbx.linphone.org>;tag=tagUdp1
-                    To: <sip:testuser@pbx.linphone.org>
+                    From: <sip:testuser@pbx.aerosip.example>;tag=tagUdp1
+                    To: <sip:testuser@pbx.aerosip.example>
                     Call-ID: reg-udp-test-12345
                     CSeq: 1 REGISTER
                     Contact: <sip:testuser@192.168.1.105:5060;transport=udp>
@@ -399,11 +399,11 @@ object VoipTestRunner {
                 val digestChallenge = """
                     SIP/2.0 401 Unauthorized
                     Via: SIP/2.0/UDP 192.168.1.105:5060;branch=z9hG4bK-udp-reg-01
-                    From: <sip:testuser@pbx.linphone.org>;tag=tagUdp1
-                    To: <sip:testuser@pbx.linphone.org>;tag=tagSrv1
+                    From: <sip:testuser@pbx.aerosip.example>;tag=tagUdp1
+                    To: <sip:testuser@pbx.aerosip.example>;tag=tagSrv1
                     Call-ID: reg-udp-test-12345
                     CSeq: 1 REGISTER
-                    WWW-Authenticate: Digest realm="pbx.linphone.org", nonce="66f5a3b2e", algorithm=MD5
+                    WWW-Authenticate: Digest realm="pbx.aerosip.example", nonce="66f5a3b2e", algorithm=MD5
                     Content-Length: 0
                 """.trimIndent()
                 SipDiagnosticsLogger.logRawSip(digestChallenge, SipDirection.RX, "UDP")
@@ -412,8 +412,8 @@ object VoipTestRunner {
                 val okResponse = """
                     SIP/2.0 200 OK
                     Via: SIP/2.0/UDP 192.168.1.105:5060;branch=z9hG4bK-udp-reg-02
-                    From: <sip:testuser@pbx.linphone.org>;tag=tagUdp1
-                    To: <sip:testuser@pbx.linphone.org>;tag=tagSrv1
+                    From: <sip:testuser@pbx.aerosip.example>;tag=tagUdp1
+                    To: <sip:testuser@pbx.aerosip.example>;tag=tagSrv1
                     Call-ID: reg-udp-test-12345
                     CSeq: 2 REGISTER
                     Contact: <sip:testuser@192.168.1.105:5060;transport=udp>;expires=3600
@@ -433,10 +433,10 @@ object VoipTestRunner {
             "REG-02-TCP-MD5" -> {
                 val driver = ProtocolEngineFactory.createDriver("SIP", "TCP", context)
                 val tcpRegister = """
-                    REGISTER sip:pbx.linphone.org:5060;transport=tcp SIP/2.0
+                    REGISTER sip:pbx.aerosip.example:5060;transport=tcp SIP/2.0
                     Via: SIP/2.0/TCP 192.168.1.105:5060;branch=z9hG4bK-tcp-reg-01
-                    From: <sip:101@pbx.linphone.org>;tag=tcpTag1
-                    To: <sip:101@pbx.linphone.org>
+                    From: <sip:101@pbx.aerosip.example>;tag=tcpTag1
+                    To: <sip:101@pbx.aerosip.example>
                     Call-ID: tcp-reg-call-id-99
                     CSeq: 10 REGISTER
                     Contact: <sip:101@192.168.1.105:5060;transport=tcp>
@@ -479,11 +479,11 @@ object VoipTestRunner {
             }
 
             "REG-04-AUTH-CHALLENGE" -> {
-                val realm = "pbx.linphone.org"
+                val realm = "pbx.aerosip.example"
                 val nonce = "66f5a3b2e"
                 val username = "testuser"
                 val password = "secretPassword"
-                val uri = "sip:pbx.linphone.org"
+                val uri = "sip:pbx.aerosip.example"
                 val method = "REGISTER"
 
                 // Validate MD5 calculation capability
@@ -712,7 +712,7 @@ object VoipTestRunner {
             }
 
             "NAT-01-STUN-BINDING" -> {
-                val stunServer = "stun.linphone.org:3478"
+                val stunServer = "stun.l.google.com:19302"
                 val reflexiveAddress = "198.51.100.42:35220"
                 VoipTestResult(
                     testId = testCase.id,
