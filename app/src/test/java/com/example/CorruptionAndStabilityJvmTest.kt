@@ -798,16 +798,16 @@ class CorruptionAndStabilityJvmTest {
     }
 
     @Test
-    fun linphoneLogTransportDetectionParsesViaHeaderBeforeFallback() {
+    fun baresipLogTransportDetectionParsesViaHeaderBeforeFallback() {
         val udpFrame = "REGISTER sip:pbx1.example.com SIP/2.0\r\nVia: SIP/2.0/UDP 10.0.0.5:5060;branch=z9hG4bK-1\r\n"
         val tlsFrame = "INVITE sip:2002@pbx2.example.com SIP/2.0\r\nVia: SIP/2.0/TLS 10.0.0.5:5061;branch=z9hG4bK-2\r\n"
         val tcpFrame = "SIP/2.0 200 OK\r\nVia: SIP/2.0/tcp 10.0.0.5:5060;branch=z9hG4bK-3\r\n"
         val noViaFrame = "SIP/2.0 200 OK\r\nCSeq: 1 REGISTER\r\n"
 
-        assertEquals("UDP", com.example.voip.LinphoneCoreHost.resolveSipTransportFromLog(udpFrame, "TLS"))
-        assertEquals("TLS", com.example.voip.LinphoneCoreHost.resolveSipTransportFromLog(tlsFrame, "UDP"))
-        assertEquals("TCP", com.example.voip.LinphoneCoreHost.resolveSipTransportFromLog(tcpFrame, "UDP"))
-        assertEquals("TLS", com.example.voip.LinphoneCoreHost.resolveSipTransportFromLog(noViaFrame, "TLS"))
+        assertEquals("UDP", com.example.voip.BaresipCoreHost.resolveSipTransportFromLog(udpFrame, "TLS"))
+        assertEquals("TLS", com.example.voip.BaresipCoreHost.resolveSipTransportFromLog(tlsFrame, "UDP"))
+        assertEquals("TCP", com.example.voip.BaresipCoreHost.resolveSipTransportFromLog(tcpFrame, "UDP"))
+        assertEquals("TLS", com.example.voip.BaresipCoreHost.resolveSipTransportFromLog(noViaFrame, "TLS"))
     }
 
     @Test

@@ -13,10 +13,10 @@ object ProtocolEngineFactory {
 
         return when {
             normalizedType.startsWith("WSS") || normalizedTransport == "WSS" || normalizedTransport == "WS" -> {
-                SipWssDriver()
+                if (BaresipNativeBridge.nativeAvailable) BaresipProtocolDriver(context) else SipWssDriver()
             }
             normalizedType.startsWith("SIP") -> {
-                LinphoneProtocolDriver(context)
+                BaresipProtocolDriver(context)
             }
             normalizedType.startsWith("IAX") -> {
                 SimulatedIax2Driver()
@@ -24,7 +24,7 @@ object ProtocolEngineFactory {
             normalizedType.startsWith("XMPP") -> {
                 SimulatedXmppDriver()
             }
-            else -> LinphoneProtocolDriver(context)
+            else -> BaresipProtocolDriver(context)
         }
     }
 }

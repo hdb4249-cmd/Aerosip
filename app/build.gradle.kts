@@ -17,6 +17,21 @@ android {
     versionName = "1.0.4"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val prebuiltRoot = file("src/main/cpp/prebuilt")
+    val availableAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64").filter { abi ->
+      file("${prebuiltRoot}/${abi}/lib/libbaresip.a").exists()
+    }
+    if (availableAbis.isNotEmpty()) {
+      ndk {
+        abiFilters += availableAbis
+      }
+      externalNativeBuild {
+        cmake {
+          arguments += listOf("-DANDROID_STL=c++_static")
+        }
+      }
+    }
   }
 
   signingConfigs {
@@ -61,6 +76,19 @@ android {
     buildConfig = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
+
+  val baresipPrebuiltDir = file("src/main/cpp/prebuilt")
+  val hasBaresipPrebuilts = listOf("arm64-v8a", "armeabi-v7a", "x86_64").any { abi ->
+    file("${baresipPrebuiltDir}/${abi}/lib/libbaresip.a").exists()
+  }
+  if (hasBaresipPrebuilts) {
+    externalNativeBuild {
+      cmake {
+        path = file("src/main/cpp/CMakeLists.txt")
+        version = "3.22.1"
+      }
+    }
+  }
 }
 
 // Some unused dependencies are commented out below instead of being removed.
@@ -101,7 +129,6 @@ dependencies {
   implementation(libs.play.services.auth)
   implementation(libs.play.services.ads)
   implementation(libs.play.billing.ktx)
-  implementation(libs.linphone.sdk.android)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

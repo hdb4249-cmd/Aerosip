@@ -16,15 +16,15 @@ class SipDiagnosticsAndPbxTest {
     }
 
     @Test
-    fun testProtocolEngineFactoryReturnsLinphoneDriverForTcpAndTls() {
+    fun testProtocolEngineFactoryReturnsBaresipDriverForTcpAndTls() {
         val udpDriver = ProtocolEngineFactory.createDriver("SIP", "UDP")
-        assertTrue("Factory must return LinphoneProtocolDriver for SIP UDP", udpDriver is LinphoneProtocolDriver)
+        assertTrue("Factory must return BaresipProtocolDriver for SIP UDP", udpDriver is BaresipProtocolDriver)
 
         val tcpDriver = ProtocolEngineFactory.createDriver("SIP", "TCP")
-        assertTrue("Factory must return LinphoneProtocolDriver for SIP TCP", tcpDriver is LinphoneProtocolDriver)
+        assertTrue("Factory must return BaresipProtocolDriver for SIP TCP", tcpDriver is BaresipProtocolDriver)
 
         val tlsDriver = ProtocolEngineFactory.createDriver("SIP", "TLS")
-        assertTrue("Factory must return LinphoneProtocolDriver for SIP TLS", tlsDriver is LinphoneProtocolDriver)
+        assertTrue("Factory must return BaresipProtocolDriver for SIP TLS", tlsDriver is BaresipProtocolDriver)
     }
 
     @Test

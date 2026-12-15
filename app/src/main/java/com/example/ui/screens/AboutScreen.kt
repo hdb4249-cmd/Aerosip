@@ -11,9 +11,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,8 +37,14 @@ fun AboutScreen(
     viewModel: MainViewModel,
     modifier: Modifier = Modifier
 ) {
+    var showOpenSourceDialog by remember { mutableStateOf(false) }
+
     BackHandler {
-        viewModel.navigateBack()
+        if (showOpenSourceDialog) {
+            showOpenSourceDialog = false
+        } else {
+            viewModel.navigateBack()
+        }
     }
 
     Column(
@@ -163,6 +174,87 @@ fun AboutScreen(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Privacy Policy & Terms", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            OutlinedButton(
+                onClick = { showOpenSourceDialog = true },
+                modifier = Modifier
+                    .fillMaxWidth(0.75f)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("about_open_source_licenses_button"),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Open-Source Licenses", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
+    }
+
+    if (showOpenSourceDialog) {
+        val notices = listOf(
+            "Baresip & libre" to "Copyright © Alfred E. Heggestad, Richard Aas, Creytiv.com, Baresip Foundation — BSD-3-Clause License",
+            "OpenSSL" to "Apache License 2.0",
+            "Opus" to "Xiph.Org Foundation — BSD-3-Clause License",
+            "AndroidX, Jetpack Compose, Room, OkHttp, Kotlin Coroutines" to "Apache License 2.0"
+        )
+        AlertDialog(
+            onDismissRequest = { showOpenSourceDialog = false },
+            title = {
+                Text(
+                    text = "Open-Source Licenses",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "AeroSIP Softphone uses strictly permissive open-source components (BSD-3-Clause and Apache-2.0):",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    notices.forEach { (component, licenseNotice) ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = component,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = licenseNotice,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showOpenSourceDialog = false },
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("about_open_source_close_button")
+                ) {
+                    Text("Close", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
     }
 }

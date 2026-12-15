@@ -1,13 +1,15 @@
-SPDX-License-Identifier: GPL-3.0-or-later
-
 AeroSIP Softphone
-Copyright (C) 2026 AeroSIP Softphone Contributors
+Copyright (c) 2026 AeroSIP Softphone. All rights reserved.
 
-This project links the Linphone Android SDK (org.linphone:linphone-sdk-android)
-and is distributed under the GNU General Public License, version 3 or later
-(GPL-3.0-or-later), unless a separate commercial license has been obtained
-from Belledonne Communications.
+Proprietary Software — Closed-Source Distribution Permitted.
 
-The complete text of the GNU General Public License Version 3 is published by
-the Free Software Foundation at:
-https://www.gnu.org/licenses/gpl-3.0.txt
+Third-Party Permissive Open-Source Components (Zero GPL / Zero LGPL):
+- libre (Baresip Foundation) — BSD-3-Clause License
+- baresip (Baresip Foundation) — BSD-3-Clause License
+- libopus (Xiph.Org Foundation) — BSD-3-Clause License
+- OpenSSL 3.x (OpenSSL Project) — Apache-2.0 License
+- AndroidX / Jetpack / Kotlin / OkHttp — Apache-2.0 License
+
+All third-party permissive copyright notices and license conditions are
+preserved in accordance with their respective BSD-3-Clause and Apache-2.0
+licenses. No GPL or LGPL libraries are linked into this software.

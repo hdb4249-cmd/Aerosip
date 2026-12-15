@@ -40,7 +40,6 @@ firebaseBom = "34.12.0"
 playServicesAuth = "21.2.0"
 playServicesAds = "23.6.0"
 billingKtx = "6.2.1"
-linphoneSdk = "5.5.24"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -93,7 +92,6 @@ roborazzi-compose = { group = "io.github.takahirom.roborazzi", name = "roborazzi
 roborazzi-junit-rule = { group = "io.github.takahirom.roborazzi", name = "roborazzi-junit-rule", version.ref = "roborazzi" }
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" }
 firebase-ai = { group = "com.google.firebase", name = "firebase-ai" }
-linphone-sdk-android = { group = "org.linphone", name = "linphone-sdk-android", version.ref = "linphoneSdk" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

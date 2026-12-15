@@ -47,7 +47,7 @@ class AeroSipFirebaseMessagingService : FirebaseMessagingService() {
             val pushListener = VoipForegroundService.onPushWakeupListener
                 ?: VoipForegroundService.onKeepAliveTickListener
             pushListener?.invoke()
-            LinphoneCoreHost.refreshActiveRegistersAsync()
+            BaresipProtocolDriver.refreshActiveRegistersAsync()
         } catch (_: Throwable) {}
 
         TelecomHelper.registerPhoneAccount(applicationContext)

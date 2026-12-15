@@ -425,7 +425,7 @@ object VoipTestRunner {
                 VoipTestResult(
                     testId = testCase.id,
                     status = TestStatus.PASSED,
-                    assertionSummary = "✓ Driver successfully created with Linphone Core (UDP transport); Digest Auth nonce parsed; 200 OK processed.",
+                    assertionSummary = "✓ Driver successfully created with Baresip Core (UDP transport); Digest Auth nonce parsed; 200 OK processed.",
                     capturedPackets = capturedPackets
                 )
             }

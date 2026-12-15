@@ -938,7 +938,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 success = true
                                 activeDrivers[accountId] = driver
                             } else {
-                                val driverErr = (driver as? LinphoneProtocolDriver)?.lastErrorMessage.orEmpty()
+                                val driverErr = (driver as? BaresipProtocolDriver)?.lastErrorMessage.orEmpty()
                                 try {
                                     driver.unregister()
                                 } catch (_: Throwable) {}

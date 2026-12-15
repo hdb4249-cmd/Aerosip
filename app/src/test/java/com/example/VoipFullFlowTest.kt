@@ -22,7 +22,7 @@ import com.example.voip.CallLifecycleEvent
 import com.example.voip.CallStateMachine
 import com.example.voip.DialplanConfig
 import com.example.voip.DialplanEngine
-import com.example.voip.LinphoneProtocolDriver
+import com.example.voip.BaresipProtocolDriver
 import com.example.voip.ProtocolEngineFactory
 import com.example.voip.SimulatedIax2Driver
 import com.example.voip.SimulatedXmppDriver
@@ -142,9 +142,9 @@ class VoipFullFlowTest {
         val iaxDriver = ProtocolEngineFactory.createDriver("IAX2", "UDP", context)
         val xmppDriver = ProtocolEngineFactory.createDriver("XMPP", "TCP", context)
 
-        assertTrue(udpDriver is LinphoneProtocolDriver)
-        assertTrue(tcpDriver is LinphoneProtocolDriver)
-        assertTrue(tlsDriver is LinphoneProtocolDriver)
+        assertTrue(udpDriver is BaresipProtocolDriver)
+        assertTrue(tcpDriver is BaresipProtocolDriver)
+        assertTrue(tlsDriver is BaresipProtocolDriver)
         assertTrue(wssDriver is SipWssDriver)
         assertTrue(wsDriver is SipWssDriver)
         assertTrue(iaxDriver is SimulatedIax2Driver)

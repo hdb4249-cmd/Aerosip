@@ -19,8 +19,6 @@ dependencyResolutionManagement {
   repositories {
     google()
     mavenCentral()
-    maven { url = java.net.URI.create("https://download.linphone.org/maven_repository") }
-    maven { url = java.net.URI.create("https://linphone.org/maven_repository") }
   }
 }
 

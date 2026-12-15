@@ -2,11 +2,8 @@
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
-# Linphone native SDK & JNI callbacks
--keep class org.linphone.core.** { *; }
--dontwarn org.linphone.core.**
--keep class org.linphone.mediastream.** { *; }
--dontwarn org.linphone.mediastream.**
+# Baresip + libre JNI bridge & native callbacks (BSD-3-Clause)
+-keep class com.example.voip.BaresipNativeBridge { *; }
 
 # Moshi reflection / Kotlin codegen models
 -keepclassmembers class * {
