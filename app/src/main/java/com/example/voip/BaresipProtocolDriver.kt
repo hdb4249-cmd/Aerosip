@@ -53,7 +53,12 @@ internal object BaresipCoreHost {
     ): Boolean {
         lastActiveTransport = transport
         if (!BaresipNativeBridge.isNativeLibraryLoaded) return false
-        if (engineInitialized) return true
+        if (engineInitialized) {
+            try {
+                BaresipNativeBridge.nativeSetTlsVerify(verifyTls)
+            } catch (_: Throwable) {}
+            return true
+        }
         val ok = try {
             BaresipNativeBridge.nativeInit(userAgent.ifBlank { "AeroSIP-Softphone/1.0" }, verifyTls)
         } catch (_: Throwable) {

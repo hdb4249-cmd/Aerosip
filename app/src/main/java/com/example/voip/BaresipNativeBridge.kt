@@ -54,6 +54,9 @@ object BaresipNativeBridge {
     external fun nativeInit(userAgent: String, verifyTls: Boolean): Boolean
 
     @JvmStatic
+    external fun nativeSetTlsVerify(verify: Boolean)
+
+    @JvmStatic
     external fun nativeShutdown()
 
     @JvmStatic

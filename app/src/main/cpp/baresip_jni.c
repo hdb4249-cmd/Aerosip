@@ -563,6 +563,7 @@ static void *baresip_main_thread(void *arg) {
         sizeof(default_conf),
         "poll_method             epoll\n"
         "sip_listen              0.0.0.0:0\n"
+        "sip_capath              /system/etc/security/cacerts\n"
         "sip_verify_server       %s\n"
         "audio_player            aaudio\n"
         "audio_source            aaudio\n"
@@ -594,7 +595,16 @@ static void *baresip_main_thread(void *arg) {
         }
     }
 
-    err = baresip_init(conf_config());
+    struct config *cfg = conf_config();
+    if (cfg) {
+        /* Point OpenSSL to Android's hashed system root CA store so valid Let's Encrypt /
+         * DigiCert PBX certificates verify cleanly when verify_server = true. */
+        snprintf(cfg->sip.capath, sizeof(cfg->sip.capath), "/system/etc/security/cacerts");
+        cfg->sip.verify_server = atomic_load(&g_verify_tls);
+        cfg->sip.verify_client = false;
+    }
+
+    err = baresip_init(cfg);
     if (err) {
         LOGE("baresip_init failed: %d", err);
         re_thread_async_close();
@@ -680,6 +690,29 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     g_mid_on_trace = (*env)->GetStaticMethodID(env, g_bridge_cls, "onSipTrace", "(ILjava/lang/String;Ljava/lang/String;)V");
 
     return JNI_VERSION_1_6;
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_voip_BaresipNativeBridge_nativeSetTlsVerify(
+    JNIEnv *env, jclass clazz, jboolean verify
+) {
+    (void)env; (void)clazz;
+    bool enable = (verify == JNI_TRUE);
+    atomic_store(&g_verify_tls, enable);
+    if (!atomic_load(&g_engine_running)) return;
+
+    re_thread_enter();
+    if (atomic_load(&g_engine_running)) {
+        struct config *cfg = conf_config();
+        if (cfg) {
+            cfg->sip.verify_server = enable;
+            cfg->sip.verify_client = false;
+        }
+        if (!enable && uag_tls()) {
+            tls_disable_verify_server(uag_tls());
+        }
+    }
+    re_thread_leave();
 }
 
 JNIEXPORT jboolean JNICALL
