@@ -608,7 +608,7 @@ fun SipAccountSettingsRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 if (!isEvaluationLocked) {
-                    if (acc.errorMessage.isNotEmpty() && acc.isActiveRegistration) {
+                    if (acc.errorMessage.isNotBlank() && (acc.status == "Registration Failed" || acc.isActiveRegistration)) {
                         Text(
                             text = "Error: ${acc.errorMessage}",
                             style = MaterialTheme.typography.labelSmall,

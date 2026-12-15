@@ -82,12 +82,15 @@ class VoipForegroundService : Service() {
             private set
 
         // Static action listener for notification button clicks (Answer / Decline / Hang Up)
+        @Volatile
         var onCallActionListener: ((action: String) -> Unit)? = null
 
         // Dispatched every 25s while lines are registered to refresh SIP NAT bindings & WSS pings
+        @Volatile
         var onKeepAliveTickListener: (() -> Unit)? = null
 
         // Dispatched when an FCM push arrives so active SIP drivers immediately refresh/receive the INVITE
+        @Volatile
         var onPushWakeupListener: (() -> Unit)? = null
 
         private fun safeStartForegroundService(context: Context, intent: Intent) {
@@ -181,7 +184,9 @@ class VoipForegroundService : Service() {
     private var currentCallIsVideo: Boolean = false
     private var lastRegisteredCount: Int = 0
     private var lastAccountName: String = ""
+    @Volatile
     private var isCallActive: Boolean = false
+    @Volatile
     private var isIncomingRinging: Boolean = false
 
     private var wakeLock: PowerManager.WakeLock? = null
@@ -341,13 +346,13 @@ class VoipForegroundService : Service() {
         incomingRingTimeoutJob?.cancel()
         incomingRingTimeoutJob = serviceScope.launch {
             delay(timeoutMs)
-            if (isIncomingRinging && !isCallActive) {
-                isIncomingRinging = false
-                SipDiagnosticsLogger.logSystemEvent(
-                    "INCOMING_TIMEOUT",
-                    "Incoming call alert timed out after ${timeoutMs / 1000}s without SIP connection — cleaning up notification and locks"
-                )
-                withContext(Dispatchers.Main) {
+            withContext(Dispatchers.Main) {
+                if (isIncomingRinging && !isCallActive) {
+                    isIncomingRinging = false
+                    SipDiagnosticsLogger.logSystemEvent(
+                        "INCOMING_TIMEOUT",
+                        "Incoming call alert timed out after ${timeoutMs / 1000}s without SIP connection — cleaning up notification and locks"
+                    )
                     AeroSipTelecomBridge.notifyDisconnect()
                     handleCallEnded()
                 }
@@ -364,13 +369,13 @@ class VoipForegroundService : Service() {
         answerTimeoutJob?.cancel()
         answerTimeoutJob = serviceScope.launch {
             delay(timeoutMs)
-            if (isCallActive) {
-                isCallActive = false
-                SipDiagnosticsLogger.logSystemEvent(
-                    "ANSWER_TIMEOUT",
-                    "No active SIP session confirmed within ${timeoutMs / 1000}s of Answer — clearing stale notification"
-                )
-                withContext(Dispatchers.Main) {
+            withContext(Dispatchers.Main) {
+                if (isCallActive) {
+                    isCallActive = false
+                    SipDiagnosticsLogger.logSystemEvent(
+                        "ANSWER_TIMEOUT",
+                        "No active SIP session confirmed within ${timeoutMs / 1000}s of Answer — clearing stale notification"
+                    )
                     AeroSipTelecomBridge.notifyDisconnect()
                     handleCallEnded()
                 }

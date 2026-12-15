@@ -31,6 +31,7 @@ internal object LinphoneCoreHost {
     val coreLock = Any()
 
     private val hostScope = CoroutineScope(linphoneDispatcher + SupervisorJob())
+    private val callbackScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private val loggingInstalled = AtomicBoolean(false)
 
     @Volatile
@@ -39,6 +40,7 @@ internal object LinphoneCoreHost {
 
     private val activeDrivers = LinkedHashSet<LinphoneProtocolDriver>()
     private val driverByProxyConfig = IdentityHashMap<ProxyConfig, LinphoneProtocolDriver>()
+    private val driverByIdentityUri = HashMap<String, LinphoneProtocolDriver>()
 
     @Volatile
     private var lastActiveTransport: String = "UDP"
@@ -50,8 +52,11 @@ internal object LinphoneCoreHost {
             state: LinphoneRegistrationState,
             message: String
         ) {
+            val identityKey = try { cfg.identityAddress?.asStringUriOnly()?.lowercase() } catch (_: Throwable) { null }
             val owner = synchronized(coreLock) {
-                driverByProxyConfig[cfg] ?: findDriverByIdentityLocked(cfg.identityAddress?.asStringUriOnly())
+                driverByProxyConfig[cfg]
+                    ?: identityKey?.let { driverByIdentityUri[it] }
+                    ?: findDriverByIdentityLocked(identityKey)
             }
             if (owner != null) {
                 owner.onProxyRegistrationStateChanged(cfg, state, message)
@@ -76,14 +81,20 @@ internal object LinphoneCoreHost {
             } catch (_: Throwable) {
                 remoteUri
             }
-            val toUri = try {
-                call.toAddress?.asStringUriOnly() ?: call.callLog?.toAddress?.asStringUriOnly()
+            val localUri = try {
+                val dir = try { call.dir } catch (_: Throwable) { null }
+                call.callLog?.localAddress?.asStringUriOnly()
+                    ?: if (dir == Call.Dir.Outgoing) {
+                        call.callLog?.fromAddress?.asStringUriOnly()
+                    } else {
+                        call.toAddress?.asStringUriOnly() ?: call.callLog?.toAddress?.asStringUriOnly()
+                    }
             } catch (_: Throwable) {
                 null
             }
 
             val owner = synchronized(coreLock) {
-                findDriverForCallLocked(toUri)
+                findDriverForCallLocked(localUri)
             }
             val transport = owner?.currentTransportName() ?: lastActiveTransport
 
@@ -168,13 +179,21 @@ internal object LinphoneCoreHost {
                         } else {
                             SipDirection.RX
                         }
-                        SipDiagnosticsLogger.logRawSip(message, dir, lastActiveTransport)
+                        val detectedTransport = resolveSipTransportFromLog(message, lastActiveTransport)
+                        SipDiagnosticsLogger.logRawSip(message, dir, detectedTransport)
                     }
                 }
             })
         } catch (_: Throwable) {
             loggingInstalled.set(false)
         }
+    }
+
+    private val viaTransportRegex = Regex("""Via:\s*SIP/2\.0/(UDP|TCP|TLS|WSS|WS)\b""", RegexOption.IGNORE_CASE)
+
+    internal fun resolveSipTransportFromLog(message: String, fallback: String): String {
+        val match = viaTransportRegex.find(message)
+        return match?.groupValues?.getOrNull(1)?.uppercase() ?: fallback
     }
 
     fun acquireOrCreateCoreLocked(context: Context?, transport: String): Core {
@@ -199,6 +218,11 @@ internal object LinphoneCoreHost {
         }
 
         val newCore = factory.createCore(null, null, context?.applicationContext)
+        // Strictly disable liblinphone's Main-thread auto-iterate timer so ONLY our single
+        // AeroSIP-LinphoneCore executor ever calls core.iterate() (prevents cross-thread SIGSEGV).
+        try {
+            newCore.isAutoIterateEnabled = false
+        } catch (_: Throwable) {}
         newCore.addListener(sharedCoreListener)
 
         // Enable UDP, TCP, and TLS simultaneously on ephemeral local ports so multiple
@@ -220,15 +244,31 @@ internal object LinphoneCoreHost {
 
     fun currentCoreLocked(): Core? = sharedCore
 
-    fun attachDriverProxyLocked(driver: LinphoneProtocolDriver, proxyConfig: ProxyConfig) {
+    fun dispatchCallbackAsync(block: () -> Unit) {
+        callbackScope.launch {
+            try {
+                block()
+            } catch (_: Throwable) {}
+        }
+    }
+
+    fun attachDriverProxyLocked(
+        driver: LinphoneProtocolDriver,
+        proxyConfig: ProxyConfig,
+        identityUri: String
+    ) {
         activeDrivers.add(driver)
         driverByProxyConfig[proxyConfig] = driver
+        if (identityUri.isNotBlank()) {
+            driverByIdentityUri[identityUri.lowercase()] = driver
+        }
     }
 
     fun detachDriverAccountLocked(
         driver: LinphoneProtocolDriver,
         proxyConfig: ProxyConfig?,
-        authInfo: AuthInfo?
+        authInfo: AuthInfo?,
+        releaseCoreIfEmpty: Boolean = true
     ) {
         val core = sharedCore
         if (proxyConfig != null) {
@@ -237,6 +277,7 @@ internal object LinphoneCoreHost {
                 core?.removeProxyConfig(proxyConfig)
             } catch (_: Throwable) {}
         }
+        driverByIdentityUri.entries.removeAll { it.value === driver }
         if (authInfo != null) {
             try {
                 core?.removeAuthInfo(authInfo)
@@ -245,7 +286,9 @@ internal object LinphoneCoreHost {
         activeDrivers.remove(driver)
 
         if (activeDrivers.isEmpty()) {
-            stopAndReleaseCoreLocked()
+            if (releaseCoreIfEmpty) {
+                stopAndReleaseCoreLocked()
+            }
         } else if (core != null && proxyConfig != null && core.defaultProxyConfig === proxyConfig) {
             val fallbackProxy = driverByProxyConfig.keys.firstOrNull()
             try {
@@ -259,6 +302,9 @@ internal object LinphoneCoreHost {
         iterateJob = null
         try {
             sharedCore?.let { oldCore ->
+                if (oldCore.callsNb > 0) {
+                    try { oldCore.terminateAllCalls() } catch (_: Throwable) {}
+                }
                 oldCore.nativePreviewWindowId = null
                 oldCore.nativeVideoWindowId = null
                 oldCore.removeListener(sharedCoreListener)
@@ -269,6 +315,7 @@ internal object LinphoneCoreHost {
         } catch (_: Throwable) {}
         sharedCore = null
         driverByProxyConfig.clear()
+        driverByIdentityUri.clear()
     }
 
     private fun ensureIterateLoopStarted() {
@@ -466,6 +513,13 @@ class LinphoneProtocolDriver(
         }
     }
 
+    private fun resolveRecordingsDir(): java.io.File? {
+        val appFilesDir = context?.applicationContext?.filesDir ?: return null
+        return java.io.File(appFilesDir, "recordings").also { dir ->
+            try { if (!dir.exists()) dir.mkdirs() } catch (_: Throwable) {}
+        }
+    }
+
     internal fun dispatchIncomingCall(
         call: Call,
         remoteUri: String,
@@ -476,17 +530,22 @@ class LinphoneProtocolDriver(
             call = call,
             dtmfMode = configuredDtmfMode,
             bluetoothAutoRoute = bluetoothAutoRoute,
-            initialVideoEnabled = hasRemoteVideo
+            initialVideoEnabled = hasRemoteVideo,
+            recordingsDir = resolveRecordingsDir()
         )
-        incomingCallCallback?.invoke(session, remoteUri, callerName)
+        val callback = incomingCallCallback ?: return
+        // Dispatch off coreLock / core.iterate() so UI/ViewModel handlers never re-enter JNI iterate
+        LinphoneCoreHost.dispatchCallbackAsync {
+            callback.invoke(session, remoteUri, callerName)
+        }
     }
 
-    private fun detachOwnAccountLocked() {
+    private fun detachOwnAccountLocked(releaseCoreIfEmpty: Boolean = true) {
         val prevProxy = ownProxyConfig
         val prevAuth = ownAuthInfo
         ownProxyConfig = null
         ownAuthInfo = null
-        LinphoneCoreHost.detachDriverAccountLocked(this, prevProxy, prevAuth)
+        LinphoneCoreHost.detachDriverAccountLocked(this, prevProxy, prevAuth, releaseCoreIfEmpty)
     }
 
     override suspend fun register(credentials: ProtocolCredentials): Unit = withContext(LinphoneCoreHost.linphoneDispatcher) {
@@ -509,7 +568,8 @@ class LinphoneProtocolDriver(
             val ua = extras["user_agent"]?.trim()
 
             synchronized(LinphoneCoreHost.coreLock) {
-                detachOwnAccountLocked()
+                // Keep the live Core intact during single-account re-register so we never tear down & rebuild Core
+                detachOwnAccountLocked(releaseCoreIfEmpty = false)
 
                 val factory = Factory.instance()
                 val currentCore = LinphoneCoreHost.acquireOrCreateCoreLocked(context, currentTransport)
@@ -658,7 +718,7 @@ class LinphoneProtocolDriver(
                 ownAuthInfo = authInfo
 
                 ownProxyConfig = proxyConfig
-                LinphoneCoreHost.attachDriverProxyLocked(this@LinphoneProtocolDriver, proxyConfig)
+                LinphoneCoreHost.attachDriverProxyLocked(this@LinphoneProtocolDriver, proxyConfig, identityUri)
                 currentCore.addProxyConfig(proxyConfig)
                 if (currentCore.defaultProxyConfig == null) {
                     currentCore.defaultProxyConfig = proxyConfig
@@ -757,6 +817,10 @@ class LinphoneProtocolDriver(
                 val callParams = currentCore.createCallParams(null)
                     ?: throw IllegalStateException("Unable to allocate SIP CallParams.")
 
+                val recDir = resolveRecordingsDir()
+                val preAllocatedRecordPath = recDir?.let {
+                    java.io.File(it, "linphone_pending_${System.nanoTime()}.wav").absolutePath
+                }
                 try {
                     currentCore.isVideoCaptureEnabled = true
                     currentCore.isVideoDisplayEnabled = true
@@ -765,6 +829,10 @@ class LinphoneProtocolDriver(
                     }
                     callParams.isVideoEnabled = isVideo
                     callParams.videoDirection = if (isVideo) MediaDirection.SendRecv else MediaDirection.Inactive
+                    // Pre-configure recordFile upfront so mid-call startRecording() needs zero SIP re-INVITE
+                    if (!preAllocatedRecordPath.isNullOrBlank()) {
+                        callParams.recordFile = preAllocatedRecordPath
+                    }
                 } catch (_: Throwable) {}
 
                 val call = currentCore.inviteAddressWithParams(remoteAddress, callParams)
@@ -773,7 +841,9 @@ class LinphoneProtocolDriver(
                     call = call,
                     dtmfMode = configuredDtmfMode,
                     bluetoothAutoRoute = bluetoothAutoRoute,
-                    initialVideoEnabled = isVideo
+                    initialVideoEnabled = isVideo,
+                    recordingsDir = recDir,
+                    initialPreparedRecordPath = preAllocatedRecordPath
                 )
             }
         }
@@ -783,14 +853,25 @@ class LinphoneCallSession(
     private val call: Call,
     private val dtmfMode: String = "RFC2833",
     private val bluetoothAutoRoute: Boolean = true,
-    initialVideoEnabled: Boolean = false
+    initialVideoEnabled: Boolean = false,
+    private val recordingsDir: java.io.File? = null,
+    initialPreparedRecordPath: String? = null
 ) : CallSession {
+
+    @Volatile
+    private var preparedRecordPath: String? = initialPreparedRecordPath
+
+    @Volatile
+    private var pendingRecordStart: Boolean = false
+
+    @Volatile
+    private var isNativeRecordingActive: Boolean = false
 
     private val initialCallState = synchronized(LinphoneCoreHost.coreLock) {
         when (call.state) {
             Call.State.IncomingReceived, Call.State.OutgoingRinging, Call.State.OutgoingProgress -> CallState.RINGING
             Call.State.Connected, Call.State.StreamsRunning -> CallState.CONNECTED
-            Call.State.PausedByRemote, Call.State.Updating -> CallState.RECONNECTING
+            Call.State.PausedByRemote -> CallState.RECONNECTING
             Call.State.End, Call.State.Error, Call.State.Released -> CallState.DISCONNECTED
             else -> CallState.CALLING
         }
@@ -820,7 +901,7 @@ class LinphoneCallSession(
         ) {
             when (state) {
                 Call.State.OutgoingProgress, Call.State.OutgoingRinging -> _state.value = CallState.RINGING
-                Call.State.Updating, Call.State.PausedByRemote -> {
+                Call.State.PausedByRemote -> {
                     _state.value = CallState.RECONNECTING
                 }
                 Call.State.StreamsRunning, Call.State.Connected -> {
@@ -828,15 +909,49 @@ class LinphoneCallSession(
                     try {
                         _isVideoEnabled.value = call.currentParams?.isVideoEnabled == true || _isVideoEnabled.value
                     } catch (_: Throwable) {}
+                    if (state == Call.State.StreamsRunning && pendingRecordStart && !isNativeRecordingActive) {
+                        pendingRecordStart = false
+                        try {
+                            call.startRecording()
+                            isNativeRecordingActive = true
+                            SipDiagnosticsLogger.logSystemEvent(
+                                "RECORDING",
+                                "Started native call recording after media stream update"
+                            )
+                        } catch (e: Throwable) {
+                            SipDiagnosticsLogger.logSystemEvent(
+                                "RECORDING_ERROR",
+                                "Deferred native recording start failed: ${e.message}"
+                            )
+                        }
+                    }
                     if (bluetoothAutoRoute) {
                         LinphoneCoreHost.routeBluetoothIfAvailableLocked(call.core, call)
                     }
                 }
                 Call.State.End, Call.State.Error, Call.State.Released -> {
                     _state.value = CallState.DISCONNECTED
+                    pendingRecordStart = false
+                    if (isNativeRecordingActive) {
+                        try { call.stopRecording() } catch (_: Throwable) {}
+                        isNativeRecordingActive = false
+                    }
+                    cleanupUnusedPreparedRecordFile()
                     try {
-                        call.core.nativePreviewWindowId = null
-                        call.core.nativeVideoWindowId = null
+                        val remainingCalls = try {
+                            call.core.calls.count {
+                                it !== call &&
+                                    it.state != Call.State.End &&
+                                    it.state != Call.State.Error &&
+                                    it.state != Call.State.Released
+                            }
+                        } catch (_: Throwable) {
+                            0
+                        }
+                        if (remainingCalls == 0) {
+                            call.core.nativePreviewWindowId = null
+                            call.core.nativeVideoWindowId = null
+                        }
                         call.removeListener(this)
                     } catch (_: Throwable) {}
                 }
@@ -860,6 +975,14 @@ class LinphoneCallSession(
                     val wantVideo = _isVideoEnabled.value
                     params.isVideoEnabled = wantVideo
                     params.videoDirection = if (wantVideo) MediaDirection.SendRecv else MediaDirection.Inactive
+                    // Pre-configure recordFile before acceptWithParams so mid-call recording needs zero re-INVITE
+                    val recPath = preparedRecordPath ?: recordingsDir?.let {
+                        java.io.File(it, "linphone_pending_${System.nanoTime()}.wav").absolutePath
+                    }
+                    if (!recPath.isNullOrBlank()) {
+                        preparedRecordPath = recPath
+                        params.recordFile = recPath
+                    }
                     call.acceptWithParams(params)
                 } else {
                     call.accept()
@@ -1037,6 +1160,16 @@ class LinphoneCallSession(
     @Volatile
     private var recordStartMs: Long = 0L
 
+    private fun cleanupUnusedPreparedRecordFile() {
+        val prep = preparedRecordPath ?: return
+        try {
+            val f = java.io.File(prep)
+            if (f.exists() && f.length() == 0L) {
+                f.delete()
+            }
+        } catch (_: Throwable) {}
+    }
+
     override suspend fun startRecording(filePath: String) {
         currentRecordPath = filePath
         recordStartMs = System.currentTimeMillis()
@@ -1046,13 +1179,34 @@ class LinphoneCallSession(
         withContext(LinphoneCoreHost.linphoneDispatcher) {
             synchronized(LinphoneCoreHost.coreLock) {
                 try {
-                    val core = call.core
-                    val params = core.createCallParams(call) ?: call.params
-                    params.recordFile = filePath
-                    call.update(params)
-                    call.startRecording()
-                    SipDiagnosticsLogger.logSystemEvent("RECORDING", "Started native call recording: $filePath")
+                    val existingRecordFile = try { call.params?.recordFile } catch (_: Throwable) { null }
+                    if (!existingRecordFile.isNullOrBlank()) {
+                        // Fast path: recordFile was pre-configured in placeCall()/answer() —
+                        // start immediately with ZERO mid-call SIP re-INVITE and zero timing race.
+                        preparedRecordPath = existingRecordFile
+                        pendingRecordStart = false
+                        call.startRecording()
+                        isNativeRecordingActive = true
+                        SipDiagnosticsLogger.logSystemEvent(
+                            "RECORDING",
+                            "Started native call recording (pre-allocated): $existingRecordFile -> $filePath"
+                        )
+                    } else {
+                        // Fallback when CallParams had no pre-allocated recordFile:
+                        // update params and wait for Call.State.StreamsRunning before calling startRecording().
+                        val core = call.core
+                        val params = core.createCallParams(call) ?: call.params
+                        params.recordFile = filePath
+                        preparedRecordPath = filePath
+                        pendingRecordStart = true
+                        call.update(params)
+                        SipDiagnosticsLogger.logSystemEvent(
+                            "RECORDING",
+                            "Queued native call recording upon StreamsRunning: $filePath"
+                        )
+                    }
                 } catch (e: Throwable) {
+                    pendingRecordStart = false
                     SipDiagnosticsLogger.logSystemEvent("RECORDING_ERROR", "Unable to start native recording: ${e.message}")
                 }
             }
@@ -1062,20 +1216,42 @@ class LinphoneCallSession(
     override suspend fun stopRecording() {
         withContext(LinphoneCoreHost.linphoneDispatcher) {
             synchronized(LinphoneCoreHost.coreLock) {
+                pendingRecordStart = false
                 try {
-                    call.stopRecording()
-                } catch (_: Throwable) {}
+                    if (isNativeRecordingActive) {
+                        call.stopRecording()
+                        isNativeRecordingActive = false
+                    }
+                } catch (_: Throwable) {
+                    isNativeRecordingActive = false
+                }
             }
         }
-        val path = currentRecordPath
-        if (!path.isNullOrBlank()) {
-            val f = java.io.File(path)
-            if (f.exists() && f.length() == 0L) {
-                try { f.delete() } catch (_: Throwable) {}
+        val targetPath = currentRecordPath
+        val sourcePath = preparedRecordPath
+        if (!targetPath.isNullOrBlank()) {
+            val targetFile = java.io.File(targetPath)
+            if (!sourcePath.isNullOrBlank() && sourcePath != targetPath) {
+                val srcFile = java.io.File(sourcePath)
+                if (srcFile.exists() && srcFile.length() > 0L) {
+                    try {
+                        targetFile.parentFile?.mkdirs()
+                        if (targetFile.exists()) targetFile.delete()
+                        if (!srcFile.renameTo(targetFile)) {
+                            srcFile.copyTo(targetFile, overwrite = true)
+                            srcFile.delete()
+                        }
+                    } catch (_: Throwable) {}
+                } else if (srcFile.exists()) {
+                    try { srcFile.delete() } catch (_: Throwable) {}
+                }
+            }
+            if (targetFile.exists() && targetFile.length() == 0L) {
+                try { targetFile.delete() } catch (_: Throwable) {}
             }
             SipDiagnosticsLogger.logSystemEvent(
                 "RECORDING",
-                "Stopped native call recording: $path (${if (f.exists()) "${f.length()} bytes" else "no audio frames captured"})"
+                "Stopped native call recording: $targetPath (${if (targetFile.exists()) "${targetFile.length()} bytes" else "no audio frames captured"})"
             )
         }
         currentRecordPath = null

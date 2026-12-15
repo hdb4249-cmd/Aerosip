@@ -33,8 +33,12 @@ data class SipPacketLog(
 
 object SipDiagnosticsLogger {
     private const val MAX_LOG_CAPACITY = 250
+    private val DIGEST_RESPONSE_REGEX = Regex("""(response\s*=\s*")[^"]+(")""", RegexOption.IGNORE_CASE)
     private val _logs = MutableStateFlow<List<SipPacketLog>>(emptyList())
     val logs: StateFlow<List<SipPacketLog>> = _logs.asStateFlow()
+
+    internal fun sanitizeSipPayload(raw: String): String =
+        DIGEST_RESPONSE_REGEX.replace(raw.trim(), "$1[REDACTED]$2")
 
     private val threadLocalTimeFormat = object : ThreadLocal<SimpleDateFormat>() {
         override fun initialValue(): SimpleDateFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
@@ -126,7 +130,7 @@ object SipDiagnosticsLogger {
             fromUri = from,
             toUri = to,
             summary = summary,
-            rawMessage = raw.trim(),
+            rawMessage = sanitizeSipPayload(raw),
             transport = transport,
             hasSdp = hasSdp
         )
@@ -158,7 +162,7 @@ object SipDiagnosticsLogger {
             From:    ${log.fromUri}
             To:      ${log.toUri}
             
-            ${log.rawMessage}
+            ${sanitizeSipPayload(log.rawMessage)}
             """.trimIndent()
         }
     }

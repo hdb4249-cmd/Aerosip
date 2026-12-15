@@ -4,7 +4,9 @@ import android.Manifest
 import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
@@ -174,6 +176,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var heldCallSnapshot: ActiveCall? = null
     @Volatile
     private var pendingPushAutoAnswerUntilMs: Long = 0L
+    @Volatile
+    private var pendingPushDeclineUntilMs: Long = 0L
+    private var voiceAudioFocusRequest: AudioFocusRequest? = null
+    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { /* VoIP holds transient voice focus until call ends */ }
     private val activeDrivers = ConcurrentHashMap<Int, ProtocolDriver>()
     private val registeringAccountIds = ConcurrentHashMap.newKeySet<Int>()
 
@@ -1083,6 +1089,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        if (pendingPushDeclineUntilMs > System.currentTimeMillis()) {
+            pendingPushDeclineUntilMs = 0L
+            pendingPushAutoAnswerUntilMs = 0L
+            CallAlertManager.stopAlert()
+            viewModelScope.launch(Dispatchers.IO) {
+                try { session.hangup() } catch (_: Exception) {}
+                try {
+                    repository.insertCallLog(
+                        CallLog(
+                            phoneNumber = remoteUri,
+                            contactName = displayName,
+                            durationSeconds = 0,
+                            callType = "Missed",
+                            accountLabel = "${account.username}@${account.domain}",
+                            sipUri = remoteUri
+                        )
+                    )
+                } catch (_: Exception) {}
+            }
+            return
+        }
+
+        val autoAnswerFromPush = pendingPushAutoAnswerUntilMs > System.currentTimeMillis()
+        if (autoAnswerFromPush) {
+            pendingPushAutoAnswerUntilMs = 0L
+        }
+
         activeCallSession = session
         val incomingVideo = session.isVideoEnabled.value
         callStateMachine.reset()
@@ -1098,14 +1131,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isNativeVideoSession = session.isNativeVideoSession
         )
 
-        CallAlertManager.startIncomingCallAlert(getApplication())
-        VoipForegroundService.reportIncomingCall(
-            context = getApplication(),
-            callerName = displayName,
-            callerNumber = remoteUri,
-            isVideo = incomingVideo
-        )
-        TelecomHelper.reportIncomingCall(getApplication(), remoteUri)
+        if (!autoAnswerFromPush) {
+            CallAlertManager.startIncomingCallAlert(getApplication())
+            VoipForegroundService.reportIncomingCall(
+                context = getApplication(),
+                callerName = displayName,
+                callerNumber = remoteUri,
+                isVideo = incomingVideo
+            )
+            TelecomHelper.reportIncomingCall(getApplication(), remoteUri)
+        }
 
         videoStateJob?.cancel()
         videoStateJob = viewModelScope.launch(Dispatchers.Main) {
@@ -1157,8 +1192,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        if (pendingPushAutoAnswerUntilMs > System.currentTimeMillis()) {
-            pendingPushAutoAnswerUntilMs = 0L
+        if (autoAnswerFromPush) {
             answerCall()
         } else if (autoAnswer) {
             viewModelScope.launch {
@@ -1451,10 +1485,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun requestVoiceAudioFocus(am: AudioManager) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (voiceAudioFocusRequest == null) {
+                    val attrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                    voiceAudioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                        .setAudioAttributes(attrs)
+                        .setAcceptsDelayedFocusGain(false)
+                        .setOnAudioFocusChangeListener(audioFocusChangeListener)
+                        .build()
+                }
+                voiceAudioFocusRequest?.let { am.requestAudioFocus(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    audioFocusChangeListener,
+                    AudioManager.STREAM_VOICE_CALL,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                )
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun abandonVoiceAudioFocus() {
+        try {
+            val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                voiceAudioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                voiceAudioFocusRequest = null
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    try { am.clearCommunicationDevice() } catch (_: Throwable) {}
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(audioFocusChangeListener)
+                @Suppress("DEPRECATION")
+                if (am.isBluetoothScoOn) {
+                    am.isBluetoothScoOn = false
+                    am.stopBluetoothSco()
+                }
+            }
+            am.mode = AudioManager.MODE_NORMAL
+        } catch (_: Throwable) {}
+    }
+
     private fun configureAudioRoute(speaker: Boolean) {
         var resolvedRoute = if (speaker) "Speaker" else "Earpiece"
         try {
             val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            requestVoiceAudioFocus(am)
             am.mode = AudioManager.MODE_IN_COMMUNICATION
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val devices = am.availableCommunicationDevices
@@ -1488,6 +1571,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun answerCall() {
+        pendingPushDeclineUntilMs = 0L
         if (activeCall.state != "Incoming" && activeCallSession == null) {
             // User tapped Answer on an FCM wakeup notification before the SIP INVITE arrived;
             // auto-answer if the real INVITE lands within 8 seconds (otherwise VoipForegroundService's
@@ -1530,6 +1614,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun rejectCall() {
+        pendingPushAutoAnswerUntilMs = 0L
         if (activeCall.state == "Incoming") {
             CallAlertManager.stopAlert()
             callStateMachine.tryApply(CallLifecycleEvent.End(CallEndReason.REJECTED))
@@ -1537,6 +1622,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 try { activeCallSession?.hangup() } catch (_: Exception) {}
             }
             handleCallTermination(isMissed = true)
+        } else if (activeCallSession == null) {
+            // User tapped Decline on an FCM wakeup notification before the SIP INVITE arrived;
+            // silently reject the pending INVITE if it arrives within the next 8 seconds.
+            CallAlertManager.stopAlert()
+            pendingPushDeclineUntilMs = System.currentTimeMillis() + 8_000L
         }
     }
 
@@ -2006,10 +2096,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         VoipForegroundService.stopCallService(getApplication())
         AeroSipConnectionService.endCurrentConnection()
-        try {
-            val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            am.mode = AudioManager.MODE_NORMAL
-        } catch (_: Throwable) {}
+        abandonVoiceAudioFocus()
 
         activeCall = activeCall.copy(state = "Ended", isReconnecting = false, isRecording = false)
         callStatsHistory = emptyList()
@@ -2278,6 +2365,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         billingManager.destroy()
         stopRecordingPlayback()
         CallAlertManager.stopAlert()
+        abandonVoiceAudioFocus()
         ProximityManager.releaseProximityWakeLock()
         NetworkConnectivityMonitor.stopMonitoring()
         AeroSipTelecomBridge.unregisterListener(telecomEventListener)

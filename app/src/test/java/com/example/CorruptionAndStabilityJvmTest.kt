@@ -690,4 +690,146 @@ class CorruptionAndStabilityJvmTest {
             )
         )
     }
+
+    @Test
+    fun wssNextViaBranchIsMonotonicallyUniqueAcrossRapidCalls() {
+        val generated = (1..200).map { SipWssDriver.nextViaBranch("inv-") }
+        assertTrue(generated.all { it.startsWith("z9hG4bK-inv-") })
+        assertEquals(
+            "Tight-loop back-to-back SIP frames must never collide on Via branch",
+            generated.size,
+            generated.toSet().size
+        )
+    }
+
+    @Test
+    fun wssNonInvite4xxAndReInviteRejectionPreserveConnectedCall() {
+        val sentFrames = mutableListOf<String>()
+        val fakeSocket = object : okhttp3.WebSocket {
+            override fun request(): okhttp3.Request = okhttp3.Request.Builder().url("https://pbx.example.com").build()
+            override fun queueSize(): Long = 0L
+            override fun send(text: String): Boolean {
+                sentFrames.add(text)
+                return true
+            }
+            override fun send(bytes: okio.ByteString): Boolean = true
+            override fun close(code: Int, reason: String?): Boolean = true
+            override fun cancel() {}
+        }
+        val creds = com.example.voip.ProtocolCredentials("1001", "pbx.example.com", "pw", 8089, "WSS")
+        val session = com.example.voip.WssCallSession(
+            webSocket = fakeSocket,
+            credentials = creds,
+            targetUri = "sip:1002@pbx.example.com",
+            sessionId = "call-connected-4xx",
+            localTag = "ltag5",
+            cseqCounter = java.util.concurrent.atomic.AtomicInteger(1),
+            isIncoming = false
+        )
+        session.sendInitialInvite()
+        session.handleIncomingSipMessage("SIP/2.0 200 OK\r\nTo: <sip:1002@pbx.example.com>;tag=rt5\r\nCSeq: 1 INVITE\r\n\r\n")
+        assertEquals(com.example.voip.CallState.CONNECTED, session.state.value)
+        sentFrames.clear()
+
+        // 1. Rejected DTMF INFO (405 Method Not Allowed) must NOT send ACK and must NOT drop the call
+        session.handleIncomingSipMessage("SIP/2.0 405 Method Not Allowed\r\nTo: <sip:1002@pbx.example.com>;tag=rt5\r\nCSeq: 2 INFO\r\n\r\n")
+        assertEquals("Non-INVITE 4xx must not trigger an ACK", 0, sentFrames.size)
+        assertEquals("Non-INVITE 4xx must not disconnect an active call", com.example.voip.CallState.CONNECTED, session.state.value)
+
+        // 2. Rejected mid-call re-INVITE (488 Not Acceptable Here) sends ACK for INVITE but preserves CONNECTED call
+        session.handleIncomingSipMessage("SIP/2.0 488 Not Acceptable Here\r\nTo: <sip:1002@pbx.example.com>;tag=rt5\r\nCSeq: 3 INVITE\r\n\r\n")
+        assertEquals("Rejected re-INVITE still requires RFC 3261 ACK", 1, sentFrames.size)
+        assertTrue(sentFrames[0].startsWith("ACK "))
+        assertEquals("Rejected mid-call re-INVITE must keep active dialog CONNECTED", com.example.voip.CallState.CONNECTED, session.state.value)
+    }
+
+    @Test
+    fun wssIncomingCancelSends200And487AndDuplicateHangupIsIdempotent() {
+        val sentFrames = mutableListOf<String>()
+        val fakeSocket = object : okhttp3.WebSocket {
+            override fun request(): okhttp3.Request = okhttp3.Request.Builder().url("https://pbx.example.com").build()
+            override fun queueSize(): Long = 0L
+            override fun send(text: String): Boolean {
+                sentFrames.add(text)
+                return true
+            }
+            override fun send(bytes: okio.ByteString): Boolean = true
+            override fun close(code: Int, reason: String?): Boolean = true
+            override fun cancel() {}
+        }
+        val creds = com.example.voip.ProtocolCredentials("1001", "pbx.example.com", "pw", 8089, "WSS")
+        val incomingSession = com.example.voip.WssCallSession(
+            webSocket = fakeSocket,
+            credentials = creds,
+            targetUri = "sip:caller@pbx.example.com",
+            sessionId = "call-incoming-cancel",
+            localTag = "ltag6",
+            initialRemoteTag = "rtag6",
+            initialVia = "SIP/2.0/WSS pbx.example.com;branch=z9hG4bK-inv6",
+            initialFromHeader = "<sip:caller@pbx.example.com>;tag=rtag6",
+            initialToHeader = "<sip:1001@pbx.example.com>",
+            initialInviteCSeq = "1 INVITE",
+            cseqCounter = java.util.concurrent.atomic.AtomicInteger(10),
+            isIncoming = true
+        )
+
+        // Incoming CANCEL per RFC 3261 §9.2 must reply with 200 OK (for CANCEL) + 487 Request Terminated (for INVITE)
+        incomingSession.handleIncomingSipMessage(
+            "CANCEL sip:1001@pbx.example.com SIP/2.0\r\n" +
+                "Via: SIP/2.0/WSS pbx.example.com;branch=z9hG4bK-inv6\r\n" +
+                "From: <sip:caller@pbx.example.com>;tag=rtag6\r\n" +
+                "To: <sip:1001@pbx.example.com>\r\n" +
+                "Call-ID: call-incoming-cancel\r\n" +
+                "CSeq: 1 CANCEL\r\n\r\n"
+        )
+        assertEquals(2, sentFrames.size)
+        assertTrue("First response must be 200 OK for CANCEL", sentFrames[0].startsWith("SIP/2.0 200 OK"))
+        assertTrue(sentFrames[0].contains("CSeq: 1 CANCEL"))
+        assertTrue("Second response must be 487 Request Terminated for INVITE", sentFrames[1].startsWith("SIP/2.0 487 Request Terminated"))
+        assertTrue(sentFrames[1].contains("CSeq: 1 INVITE"))
+        assertEquals(com.example.voip.CallState.DISCONNECTED, incomingSession.state.value)
+
+        // Calling hangup() after already DISCONNECTED must be a no-op
+        kotlinx.coroutines.runBlocking {
+            incomingSession.hangup()
+            incomingSession.hangup()
+        }
+        assertEquals("Duplicate hangup on DISCONNECTED session must send no extra SIP frames", 2, sentFrames.size)
+    }
+
+    @Test
+    fun linphoneLogTransportDetectionParsesViaHeaderBeforeFallback() {
+        val udpFrame = "REGISTER sip:pbx1.example.com SIP/2.0\r\nVia: SIP/2.0/UDP 10.0.0.5:5060;branch=z9hG4bK-1\r\n"
+        val tlsFrame = "INVITE sip:2002@pbx2.example.com SIP/2.0\r\nVia: SIP/2.0/TLS 10.0.0.5:5061;branch=z9hG4bK-2\r\n"
+        val tcpFrame = "SIP/2.0 200 OK\r\nVia: SIP/2.0/tcp 10.0.0.5:5060;branch=z9hG4bK-3\r\n"
+        val noViaFrame = "SIP/2.0 200 OK\r\nCSeq: 1 REGISTER\r\n"
+
+        assertEquals("UDP", com.example.voip.LinphoneCoreHost.resolveSipTransportFromLog(udpFrame, "TLS"))
+        assertEquals("TLS", com.example.voip.LinphoneCoreHost.resolveSipTransportFromLog(tlsFrame, "UDP"))
+        assertEquals("TCP", com.example.voip.LinphoneCoreHost.resolveSipTransportFromLog(tcpFrame, "UDP"))
+        assertEquals("TLS", com.example.voip.LinphoneCoreHost.resolveSipTransportFromLog(noViaFrame, "TLS"))
+    }
+
+    @Test
+    fun sipDiagnosticsLoggerRedactsDigestResponseHashes() {
+        SipDiagnosticsLogger.clear()
+        val rawRegister = """
+            REGISTER sip:pbx.example.com SIP/2.0
+            Call-ID: auth-redact-1@pbx.example.com
+            CSeq: 2 REGISTER
+            Authorization: Digest username="1001", realm="pbx.example.com", nonce="abc123", uri="sip:pbx.example.com", response="deadbeef0123456789abcdef01234567", algorithm=MD5
+            Proxy-Authorization: Digest username="1001", realm="proxy.example.com", nonce="xyz789", response="99887766554433221100aabbccddeeff"
+        """.trimIndent()
+
+        SipDiagnosticsLogger.logRawSip(rawRegister, SipDirection.TX, "WSS")
+        val stored = SipDiagnosticsLogger.logs.value.first().rawMessage
+        val exported = SipDiagnosticsLogger.exportAsPlainText()
+
+        assertFalse("Stored log must not leak Digest response hash", stored.contains("deadbeef0123456789abcdef01234567"))
+        assertFalse("Stored log must not leak Proxy-Authorization response hash", stored.contains("99887766554433221100aabbccddeeff"))
+        assertTrue("Stored log must contain redaction marker", stored.contains("response=\"[REDACTED]\""))
+        assertFalse("Exported plain-text log must not leak Digest response hash", exported.contains("deadbeef0123456789abcdef01234567"))
+        assertTrue("Exported plain-text log must preserve username/realm diagnostics", exported.contains("username=\"1001\""))
+        SipDiagnosticsLogger.clear()
+    }
 }

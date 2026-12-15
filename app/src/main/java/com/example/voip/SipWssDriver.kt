@@ -273,7 +273,7 @@ class SipWssDriver : ProtocolDriver {
         val ua = creds.extras["user_agent"]?.ifBlank { null } ?: "AeroSIP-Softphone/1.0 (WSS)"
         return buildString {
             append("REGISTER sip:${creds.domain} SIP/2.0\r\n")
-            append("Via: SIP/2.0/WSS client.invalid;branch=z9hG4bK-${System.currentTimeMillis()}\r\n")
+            append("Via: SIP/2.0/WSS client.invalid;branch=${nextViaBranch()}\r\n")
             append("Max-Forwards: 70\r\n")
             append("From: <sip:${creds.username}@${creds.domain}>;tag=${callId.takeLast(6)}\r\n")
             append("To: <sip:${creds.username}@${creds.domain}>\r\n")
@@ -310,7 +310,7 @@ class SipWssDriver : ProtocolDriver {
         if (_state.value != RegistrationState.REGISTERED) return
         val options = buildString {
             append("OPTIONS sip:${creds.domain} SIP/2.0\r\n")
-            append("Via: SIP/2.0/WSS client.invalid;branch=z9hG4bK-${System.currentTimeMillis()}\r\n")
+            append("Via: SIP/2.0/WSS client.invalid;branch=${nextViaBranch()}\r\n")
             append("Max-Forwards: 70\r\n")
             append("From: <sip:${creds.username}@${creds.domain}>;tag=ka\r\n")
             append("To: <sip:${creds.domain}>\r\n")
@@ -353,6 +353,11 @@ class SipWssDriver : ProtocolDriver {
     }
 
     companion object {
+        private val branchCounter = AtomicInteger(1)
+
+        internal fun nextViaBranch(prefix: String = ""): String =
+            "z9hG4bK-$prefix${System.currentTimeMillis()}-${branchCounter.getAndIncrement()}"
+
         private val sharedHttpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
                 .connectTimeout(6, TimeUnit.SECONDS)
@@ -522,9 +527,12 @@ class WssCallSession(
     private val _isVideoEnabled = MutableStateFlow(initialVideoEnabled)
     override val isVideoEnabled: StateFlow<Boolean> = _isVideoEnabled
 
+    @Volatile
     private var remoteTag: String? = initialRemoteTag
+    @Volatile
     private var lastInviteCSeq: Int = 1
-    private var lastInviteViaBranch: String = "z9hG4bK-${System.currentTimeMillis()}-1"
+    @Volatile
+    private var lastInviteViaBranch: String = SipWssDriver.nextViaBranch()
     private val inviteAuthAttempts = AtomicInteger(0)
     private var isMuted = false
     private var isHeld = false
@@ -562,7 +570,7 @@ class WssCallSession(
     internal fun sendInitialInvite(authHeader: String? = null) {
         val cseq = cseqCounter.getAndIncrement()
         lastInviteCSeq = cseq
-        val branch = "z9hG4bK-${System.currentTimeMillis()}-$cseq"
+        val branch = SipWssDriver.nextViaBranch("inv-")
         lastInviteViaBranch = branch
         val sdp = buildSdp(_isVideoEnabled.value, isHeld)
         val invite = buildString {
@@ -651,15 +659,25 @@ class WssCallSession(
                 }
             }
             text.startsWith("SIP/2.0 4") || text.startsWith("SIP/2.0 5") || text.startsWith("SIP/2.0 6") -> {
-                sendAck(reuseInviteBranch = true)
-                _state.value = CallState.DISCONNECTED
-                onDispose()
+                val cseq = SipWssDriver.extractHeader(text, "CSeq") ?: ""
+                val isInviteResponse = cseq.isBlank() || cseq.contains("INVITE", ignoreCase = true)
+                if (isInviteResponse) {
+                    // RFC 3261 §17.1.1.3: Only INVITE error responses receive an ACK (reusing INVITE Via branch).
+                    sendAck(reuseInviteBranch = true)
+                    // Only terminate the call if initial INVITE failed; keep an active CONNECTED call alive
+                    // if a mid-call re-INVITE (e.g., video/hold update) was rejected with 488/491.
+                    if (_state.value != CallState.CONNECTED) {
+                        _state.value = CallState.DISCONNECTED
+                        onDispose()
+                    }
+                }
             }
             text.startsWith("BYE ") || text.startsWith("CANCEL ") -> {
+                val isCancel = text.startsWith("CANCEL ")
                 val via = SipWssDriver.extractHeader(text, "Via") ?: "SIP/2.0/WSS client.invalid"
                 val from = SipWssDriver.extractHeader(text, "From") ?: "<$targetUri>"
                 val to = SipWssDriver.extractHeader(text, "To") ?: "<sip:${credentials.username}@${credentials.domain}>"
-                val cseq = SipWssDriver.extractHeader(text, "CSeq") ?: "1 BYE"
+                val cseq = SipWssDriver.extractHeader(text, "CSeq") ?: if (isCancel) "1 CANCEL" else "1 BYE"
                 val ok = buildString {
                     append("SIP/2.0 200 OK\r\n")
                     append("Via: $via\r\n")
@@ -671,6 +689,21 @@ class WssCallSession(
                 }
                 SipDiagnosticsLogger.logRawSip(ok, SipDirection.TX, "WSS")
                 webSocket.send(ok)
+                if (isCancel && isIncoming && _state.value == CallState.RINGING) {
+                    // RFC 3261 §9.2: UAS must also send 487 Request Terminated for the original INVITE transaction.
+                    val toWithTag = if (initialToHeader.contains("tag=")) initialToHeader else "$initialToHeader;tag=$localTag"
+                    val terminated487 = buildString {
+                        append("SIP/2.0 487 Request Terminated\r\n")
+                        append("Via: $initialVia\r\n")
+                        append("From: $initialFromHeader\r\n")
+                        append("To: $toWithTag\r\n")
+                        append("Call-ID: $sessionId\r\n")
+                        append("CSeq: $initialInviteCSeq\r\n")
+                        append("Content-Length: 0\r\n\r\n")
+                    }
+                    SipDiagnosticsLogger.logRawSip(terminated487, SipDirection.TX, "WSS")
+                    webSocket.send(terminated487)
+                }
                 _state.value = CallState.DISCONNECTED
                 onDispose()
             }
@@ -691,7 +724,7 @@ class WssCallSession(
         val branch = if (reuseInviteBranch) {
             lastInviteViaBranch
         } else {
-            "z9hG4bK-ack-${System.currentTimeMillis()}-$lastInviteCSeq"
+            SipWssDriver.nextViaBranch("ack-")
         }
         val ack = buildString {
             append("ACK $targetUri SIP/2.0\r\n")
@@ -728,6 +761,7 @@ class WssCallSession(
     }
 
     override suspend fun hangup() {
+        if (_state.value == CallState.DISCONNECTED) return
         if (isRecording) {
             stopRecording()
         }
@@ -755,7 +789,7 @@ class WssCallSession(
             }
             else -> buildString {
                 append("BYE $targetUri SIP/2.0\r\n")
-                append("Via: SIP/2.0/WSS client.invalid;branch=z9hG4bK-${System.currentTimeMillis()}\r\n")
+                append("Via: SIP/2.0/WSS client.invalid;branch=${SipWssDriver.nextViaBranch("bye-")}\r\n")
                 append("Max-Forwards: 70\r\n")
                 append("From: <sip:${credentials.username}@${credentials.domain}>;tag=$localTag\r\n")
                 append("To: $toLine\r\n")
@@ -775,7 +809,7 @@ class WssCallSession(
         val toLine = if (!remoteTag.isNullOrBlank()) "<$targetUri>;tag=$remoteTag" else "<$targetUri>"
         val info = buildString {
             append("INFO $targetUri SIP/2.0\r\n")
-            append("Via: SIP/2.0/WSS client.invalid;branch=z9hG4bK-${System.currentTimeMillis()}\r\n")
+            append("Via: SIP/2.0/WSS client.invalid;branch=${SipWssDriver.nextViaBranch("info-")}\r\n")
             append("Max-Forwards: 70\r\n")
             append("From: <sip:${credentials.username}@${credentials.domain}>;tag=$localTag\r\n")
             append("To: $toLine\r\n")
@@ -807,7 +841,7 @@ class WssCallSession(
         if (_state.value != CallState.CONNECTED) return
         val cseq = cseqCounter.getAndIncrement()
         lastInviteCSeq = cseq
-        val branch = "z9hG4bK-${System.currentTimeMillis()}-$cseq"
+        val branch = SipWssDriver.nextViaBranch("reinv-")
         lastInviteViaBranch = branch
         val sdp = buildSdp(_isVideoEnabled.value, isHeld)
         val toLine = if (!remoteTag.isNullOrBlank()) "<$targetUri>;tag=$remoteTag" else "<$targetUri>"
@@ -859,7 +893,7 @@ class WssCallSession(
         val toLine = if (!remoteTag.isNullOrBlank()) "<$remotePeerUri>;tag=$remoteTag" else "<$remotePeerUri>"
         val refer = buildString {
             append("REFER $remotePeerUri SIP/2.0\r\n")
-            append("Via: SIP/2.0/WSS client.invalid;branch=z9hG4bK-${System.currentTimeMillis()}\r\n")
+            append("Via: SIP/2.0/WSS client.invalid;branch=${SipWssDriver.nextViaBranch("ref-")}\r\n")
             append("Max-Forwards: 70\r\n")
             append("From: <sip:${credentials.username}@${credentials.domain}>;tag=$localTag\r\n")
             append("To: $toLine\r\n")

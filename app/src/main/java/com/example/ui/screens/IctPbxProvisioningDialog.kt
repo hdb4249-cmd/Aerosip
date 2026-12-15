@@ -205,8 +205,10 @@ fun IctPbxProvisioningDialog(
                         )
                         TextButton(
                             onClick = {
+                                val existingPrimaryCount = viewModel.accounts.value.count { it.isPrimary }
                                 val mapped = discoveredExtensions.mapIndexed { index, ext ->
-                                    ictClient.toSipAccount(ext, isPrimary = index < com.example.billing.FeatureTierCatalog.FREE_MAX_PRIMARY_LINES)
+                                    val isPrimarySlot = (existingPrimaryCount + index) < com.example.billing.FeatureTierCatalog.FREE_MAX_PRIMARY_LINES
+                                    ictClient.toSipAccount(ext, isPrimary = isPrimarySlot)
                                 }
                                 viewModel.addSipAccounts(mapped)
                                 Toast.makeText(context, "Imported all extensions into Softphone", Toast.LENGTH_SHORT).show()
@@ -250,7 +252,9 @@ fun IctPbxProvisioningDialog(
                                     }
                                     Button(
                                         onClick = {
-                                            val account = ictClient.toSipAccount(ext, isPrimary = true)
+                                            val currentPrimaryCount = viewModel.accounts.value.count { it.isPrimary }
+                                            val isPrimarySlot = currentPrimaryCount < com.example.billing.FeatureTierCatalog.FREE_MAX_PRIMARY_LINES
+                                            val account = ictClient.toSipAccount(ext, isPrimary = isPrimarySlot)
                                             viewModel.saveAccount(
                                                 id = null,
                                                 name = account.name,
@@ -260,7 +264,7 @@ fun IctPbxProvisioningDialog(
                                                 prt = account.port,
                                                 trans = account.transport,
                                                 disp = account.displayName,
-                                                isPri = true,
+                                                isPri = isPrimarySlot,
                                                 accType = account.accountType
                                             )
                                             Toast.makeText(context, "Ext ${ext.extension} provisioned!", Toast.LENGTH_SHORT).show()

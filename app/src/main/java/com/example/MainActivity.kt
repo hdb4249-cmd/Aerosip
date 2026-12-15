@@ -112,6 +112,11 @@ class MainActivity : ComponentActivity() {
         handleCallActionIntent(intent)
     }
 
+    override fun onDestroy() {
+        mainViewModel = null
+        super.onDestroy()
+    }
+
     private fun handleCallActionIntent(intent: android.content.Intent?) {
         val action = intent?.getStringExtra("action") ?: intent?.action
         if (action == com.example.voip.VoipForegroundService.ACTION_ANSWER_CALL ||
