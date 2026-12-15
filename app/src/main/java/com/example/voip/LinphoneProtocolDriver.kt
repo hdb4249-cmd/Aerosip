@@ -1164,7 +1164,7 @@ class LinphoneCallSession(
         val prep = preparedRecordPath ?: return
         try {
             val f = java.io.File(prep)
-            if (f.exists() && f.length() == 0L) {
+            if (f.exists() && (f.name.startsWith("linphone_pending_") || f.length() == 0L)) {
                 f.delete()
             }
         } catch (_: Throwable) {}
@@ -1236,14 +1236,10 @@ class LinphoneCallSession(
                 if (srcFile.exists() && srcFile.length() > 0L) {
                     try {
                         targetFile.parentFile?.mkdirs()
-                        if (targetFile.exists()) targetFile.delete()
-                        if (!srcFile.renameTo(targetFile)) {
-                            srcFile.copyTo(targetFile, overwrite = true)
-                            srcFile.delete()
-                        }
+                        // Copy instead of moving so call.params.recordFile remains usable if recording
+                        // is toggled on a second time during the same active call; temp file is deleted on call end.
+                        srcFile.copyTo(targetFile, overwrite = true)
                     } catch (_: Throwable) {}
-                } else if (srcFile.exists()) {
-                    try { srcFile.delete() } catch (_: Throwable) {}
                 }
             }
             if (targetFile.exists() && targetFile.length() == 0L) {

@@ -39,6 +39,7 @@ class VoipForegroundService : Service() {
 
         const val ACTION_START_KEEPALIVE = "com.example.voip.ACTION_START_KEEPALIVE"
         const val ACTION_STOP_KEEPALIVE = "com.example.voip.ACTION_STOP_KEEPALIVE"
+        const val ACTION_PUSH_WAKEUP = "com.example.voip.ACTION_PUSH_WAKEUP"
         const val ACTION_INCOMING_CALL = "com.example.voip.ACTION_INCOMING_CALL"
         const val ACTION_START_CALL = "com.example.voip.ACTION_START_CALL"
         const val ACTION_UPDATE_CALL = "com.example.voip.ACTION_UPDATE_CALL"
@@ -130,6 +131,13 @@ class VoipForegroundService : Service() {
             safeDispatchToRunningService(context, intent)
         }
 
+        fun triggerPushWakeup(context: Context) {
+            val intent = Intent(context, VoipForegroundService::class.java).apply {
+                action = ACTION_PUSH_WAKEUP
+            }
+            safeStartForegroundService(context, intent)
+        }
+
         fun reportIncomingCall(
             context: Context,
             callerName: String,
@@ -188,6 +196,8 @@ class VoipForegroundService : Service() {
     private var isCallActive: Boolean = false
     @Volatile
     private var isIncomingRinging: Boolean = false
+    @Volatile
+    private var isKeepAliveActive: Boolean = false
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
@@ -224,6 +234,22 @@ class VoipForegroundService : Service() {
                     stopForegroundSafely()
                     stopSelf()
                 }
+            }
+
+            ACTION_PUSH_WAKEUP -> {
+                if (!isCallActive && !isIncomingRinging && !isKeepAliveActive) {
+                    promoteToForeground(
+                        NOTIFICATION_ID_KEEPALIVE,
+                        buildKeepAliveNotification(
+                            lastRegisteredCount.coerceAtLeast(1),
+                            lastAccountName.ifBlank { "SIP Line" }
+                        ),
+                        needsMicrophone = false
+                    )
+                    isKeepAliveActive = true
+                }
+                val listener = onPushWakeupListener
+                listener?.invoke()
             }
 
             ACTION_INCOMING_CALL -> {
@@ -406,6 +432,7 @@ class VoipForegroundService : Service() {
     }
 
     private fun stopForegroundSafely() {
+        isKeepAliveActive = false
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } catch (_: Throwable) {}
@@ -414,6 +441,7 @@ class VoipForegroundService : Service() {
     private fun startForegroundWithKeepAlive() {
         val notification = buildKeepAliveNotification(lastRegisteredCount, lastAccountName)
         promoteToForeground(NOTIFICATION_ID_KEEPALIVE, notification)
+        isKeepAliveActive = true
     }
 
     private fun promoteToForeground(

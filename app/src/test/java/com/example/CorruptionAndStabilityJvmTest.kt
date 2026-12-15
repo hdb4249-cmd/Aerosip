@@ -832,4 +832,40 @@ class CorruptionAndStabilityJvmTest {
         assertTrue("Exported plain-text log must preserve username/realm diagnostics", exported.contains("username=\"1001\""))
         SipDiagnosticsLogger.clear()
     }
+
+    @Test
+    fun wssAckExtractsExactCSeqFrom200OkEvenAfterCounterAdvances() {
+        val sentFrames = mutableListOf<String>()
+        val fakeSocket = object : okhttp3.WebSocket {
+            override fun request(): okhttp3.Request = okhttp3.Request.Builder().url("https://pbx.example.com").build()
+            override fun queueSize(): Long = 0L
+            override fun send(text: String): Boolean {
+                sentFrames.add(text)
+                return true
+            }
+            override fun send(bytes: okio.ByteString): Boolean = true
+            override fun close(code: Int, reason: String?): Boolean = true
+            override fun cancel() {}
+        }
+        val creds = com.example.voip.ProtocolCredentials("1001", "pbx.example.com", "pw", 8089, "WSS")
+        val sharedCounter = java.util.concurrent.atomic.AtomicInteger(10)
+        val session = com.example.voip.WssCallSession(
+            webSocket = fakeSocket,
+            credentials = creds,
+            targetUri = "sip:1002@pbx.example.com",
+            sessionId = "call-ack-cseq-exact",
+            localTag = "ltag7",
+            cseqCounter = sharedCounter,
+            isIncoming = false
+        )
+        session.sendInitialInvite() // sends CSeq: 10 INVITE
+        // Simulate interleaved OPTIONS / INFO advancing the shared CSeq counter
+        sharedCounter.addAndGet(5)
+        sentFrames.clear()
+
+        session.handleIncomingSipMessage("SIP/2.0 200 OK\r\nTo: <sip:1002@pbx.example.com>;tag=rt7\r\nCSeq: 10 INVITE\r\n\r\n")
+        assertEquals(1, sentFrames.size)
+        assertTrue(sentFrames[0].startsWith("ACK "))
+        assertTrue("ACK must echo exact CSeq 10 from 200 OK, not advanced counter", sentFrames[0].contains("CSeq: 10 ACK"))
+    }
 }

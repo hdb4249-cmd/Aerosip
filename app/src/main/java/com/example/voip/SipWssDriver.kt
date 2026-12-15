@@ -378,6 +378,11 @@ class SipWssDriver : ProtocolDriver {
                 ?: match.groupValues.getOrNull(2)?.takeIf { it.isNotEmpty() }
         }
 
+        private val CSEQ_NUM_REGEX = Regex("""CSeq:\s*(\d+)""", RegexOption.IGNORE_CASE)
+
+        internal fun extractCSeqNumber(sipText: String): Int? =
+            CSEQ_NUM_REGEX.find(sipText)?.groupValues?.getOrNull(1)?.toIntOrNull()
+
         internal fun extractHeaderParam(headerLine: String, paramName: String): String? {
             val regex = Regex("""$paramName\s*=\s*([^;\s>]+)""", RegexOption.IGNORE_CASE)
             return regex.find(headerLine)?.groupValues?.getOrNull(1)
@@ -615,7 +620,7 @@ class WssCallSession(
             text.startsWith("SIP/2.0 200") -> {
                 val cseq = SipWssDriver.extractHeader(text, "CSeq") ?: "$lastInviteCSeq INVITE"
                 if (cseq.contains("INVITE", ignoreCase = true)) {
-                    sendAck(reuseInviteBranch = false)
+                    sendAck(reuseInviteBranch = false, responseText = text)
                     if (text.contains("m=video", ignoreCase = true) && text.contains("a=sendrecv", ignoreCase = true)) {
                         _isVideoEnabled.value = true
                     }
@@ -629,7 +634,7 @@ class WssCallSession(
                 val cseq = SipWssDriver.extractHeader(text, "CSeq") ?: ""
                 if (cseq.contains("INVITE", ignoreCase = true)) {
                     if (inviteAuthAttempts.getAndIncrement() >= 1) {
-                        sendAck(reuseInviteBranch = true)
+                        sendAck(reuseInviteBranch = true, responseText = text)
                         _state.value = CallState.DISCONNECTED
                         onDispose()
                         return
@@ -638,7 +643,7 @@ class WssCallSession(
                     val nonce = SipWssDriver.extractParam(text, "nonce") ?: ""
                     val qop = SipWssDriver.extractParam(text, "qop")
                     if (nonce.isNotBlank()) {
-                        sendAck(reuseInviteBranch = true)
+                        sendAck(reuseInviteBranch = true, responseText = text)
                         val headerName = if (text.startsWith("SIP/2.0 407")) "Proxy-Authorization" else "Authorization"
                         val digestHeader = SipWssDriver.computeDigestHeader(
                             headerName = headerName,
@@ -652,7 +657,7 @@ class WssCallSession(
                         )
                         sendInitialInvite(digestHeader)
                     } else {
-                        sendAck(reuseInviteBranch = true)
+                        sendAck(reuseInviteBranch = true, responseText = text)
                         _state.value = CallState.DISCONNECTED
                         onDispose()
                     }
@@ -663,7 +668,7 @@ class WssCallSession(
                 val isInviteResponse = cseq.isBlank() || cseq.contains("INVITE", ignoreCase = true)
                 if (isInviteResponse) {
                     // RFC 3261 §17.1.1.3: Only INVITE error responses receive an ACK (reusing INVITE Via branch).
-                    sendAck(reuseInviteBranch = true)
+                    sendAck(reuseInviteBranch = true, responseText = text)
                     // Only terminate the call if initial INVITE failed; keep an active CONNECTED call alive
                     // if a mid-call re-INVITE (e.g., video/hold update) was rejected with 488/491.
                     if (_state.value != CallState.CONNECTED) {
@@ -719,13 +724,14 @@ class WssCallSession(
         }
     }
 
-    private fun sendAck(reuseInviteBranch: Boolean = false) {
+    private fun sendAck(reuseInviteBranch: Boolean = false, responseText: String? = null) {
         val toLine = if (!remoteTag.isNullOrBlank()) "<$targetUri>;tag=$remoteTag" else "<$targetUri>"
         val branch = if (reuseInviteBranch) {
             lastInviteViaBranch
         } else {
             SipWssDriver.nextViaBranch("ack-")
         }
+        val ackCSeq = responseText?.let { SipWssDriver.extractCSeqNumber(it) } ?: lastInviteCSeq
         val ack = buildString {
             append("ACK $targetUri SIP/2.0\r\n")
             append("Via: SIP/2.0/WSS client.invalid;branch=$branch\r\n")
@@ -733,7 +739,7 @@ class WssCallSession(
             append("From: <sip:${credentials.username}@${credentials.domain}>;tag=$localTag\r\n")
             append("To: $toLine\r\n")
             append("Call-ID: $sessionId\r\n")
-            append("CSeq: $lastInviteCSeq ACK\r\n")
+            append("CSeq: $ackCSeq ACK\r\n")
             append("Content-Length: 0\r\n\r\n")
         }
         SipDiagnosticsLogger.logRawSip(ack, SipDirection.TX, "WSS")
