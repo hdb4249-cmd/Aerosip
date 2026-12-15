@@ -99,48 +99,8 @@ class SipWssDriver : ProtocolDriver {
                     return
                 }
 
-                // 3. Registration handshake & OPTIONS responses
-                when {
-                    text.startsWith("SIP/2.0 200") -> {
-                        if (!resultDeferred.isCompleted) resultDeferred.complete(true)
-                    }
-                    text.startsWith("SIP/2.0 401") || text.startsWith("SIP/2.0 407") -> {
-                        if (authAttempted.getAndIncrement() >= 1) {
-                            SipDiagnosticsLogger.logSystemEvent("WSS_AUTH_FAILED", "Digest authentication rejected by server")
-                            if (!resultDeferred.isCompleted) resultDeferred.complete(false)
-                            return
-                        }
-                        val realm = extractParam(text, "realm") ?: domain
-                        val nonce = extractParam(text, "nonce") ?: ""
-                        val qop = extractParam(text, "qop")
-                        if (nonce.isNotBlank()) {
-                            val headerName = if (text.startsWith("SIP/2.0 407")) "Proxy-Authorization" else "Authorization"
-                            val digestHeader = computeDigestHeader(
-                                headerName = headerName,
-                                method = "REGISTER",
-                                username = credentials.username,
-                                realm = realm,
-                                password = credentials.password,
-                                nonce = nonce,
-                                uri = "sip:$domain",
-                                qop = qop
-                            )
-                            val retryFrame = buildRegisterFrame(
-                                creds = credentials,
-                                callId = registerCallId,
-                                cseq = callCounter.getAndIncrement(),
-                                authHeader = digestHeader
-                            )
-                            SipDiagnosticsLogger.logRawSip(retryFrame, SipDirection.TX, "WSS")
-                            ws.send(retryFrame)
-                        } else if (!resultDeferred.isCompleted) {
-                            resultDeferred.complete(false)
-                        }
-                    }
-                    text.startsWith("SIP/2.0 4") || text.startsWith("SIP/2.0 5") || text.startsWith("SIP/2.0 6") -> {
-                        if (!resultDeferred.isCompleted) resultDeferred.complete(false)
-                    }
-                }
+                // 3. Registration handshake & re-registration auth handling
+                handleRegistrationControlFrame(ws, credentials, domain, registerCallId, authAttempted, resultDeferred, text)
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
@@ -173,6 +133,78 @@ class SipWssDriver : ProtocolDriver {
             webSocket?.close(1000, "Registration failed")
             webSocket = null
             RegistrationState.FAILED
+        }
+    }
+
+    internal fun handleRegistrationControlFrame(
+        ws: WebSocket,
+        credentials: ProtocolCredentials,
+        domain: String,
+        registerCallId: String,
+        authAttempted: AtomicInteger,
+        resultDeferred: CompletableDeferred<Boolean>,
+        text: String
+    ) {
+        // Verify CSeq belongs to a REGISTER transaction so OPTIONS keep-alive 200 OK responses
+        // never falsely complete registration or disturb Digest retry state.
+        val cseqHeader = extractHeader(text, "CSeq") ?: ""
+        if (!cseqHeader.contains("REGISTER", ignoreCase = true)) {
+            return
+        }
+
+        when {
+            text.startsWith("SIP/2.0 200") -> {
+                authAttempted.set(0)
+                if (!resultDeferred.isCompleted) {
+                    resultDeferred.complete(true)
+                } else if (_state.value == RegistrationState.RE_REGISTERING) {
+                    _state.value = RegistrationState.REGISTERED
+                }
+            }
+            text.startsWith("SIP/2.0 401") || text.startsWith("SIP/2.0 407") -> {
+                if (authAttempted.getAndIncrement() >= 1) {
+                    SipDiagnosticsLogger.logSystemEvent("WSS_AUTH_FAILED", "Digest authentication rejected by server")
+                    if (!resultDeferred.isCompleted) {
+                        resultDeferred.complete(false)
+                    } else {
+                        _state.value = RegistrationState.FAILED
+                    }
+                    return
+                }
+                val realm = extractParam(text, "realm") ?: domain
+                val nonce = extractParam(text, "nonce") ?: ""
+                val qop = extractParam(text, "qop")
+                if (nonce.isNotBlank()) {
+                    val headerName = if (text.startsWith("SIP/2.0 407")) "Proxy-Authorization" else "Authorization"
+                    val digestHeader = computeDigestHeader(
+                        headerName = headerName,
+                        method = "REGISTER",
+                        username = credentials.username,
+                        realm = realm,
+                        password = credentials.password,
+                        nonce = nonce,
+                        uri = "sip:$domain",
+                        qop = qop
+                    )
+                    val retryFrame = buildRegisterFrame(
+                        creds = credentials,
+                        callId = registerCallId,
+                        cseq = callCounter.getAndIncrement(),
+                        authHeader = digestHeader
+                    )
+                    SipDiagnosticsLogger.logRawSip(retryFrame, SipDirection.TX, "WSS")
+                    ws.send(retryFrame)
+                } else if (!resultDeferred.isCompleted) {
+                    resultDeferred.complete(false)
+                }
+            }
+            text.startsWith("SIP/2.0 4") || text.startsWith("SIP/2.0 5") || text.startsWith("SIP/2.0 6") -> {
+                if (!resultDeferred.isCompleted) {
+                    resultDeferred.complete(false)
+                } else {
+                    _state.value = RegistrationState.FAILED
+                }
+            }
         }
     }
 
@@ -429,6 +461,36 @@ class SipWssDriver : ProtocolDriver {
             }
         }
 
+        /**
+         * Resolves a non-zero local IPv4 address for SDP origin/connection lines so active offers
+         * never advertise `c=IN IP4 0.0.0.0` (which signals media-on-hold per RFC 3264 §8.4).
+         */
+        internal fun resolveLocalIpv4Address(): String {
+            return try {
+                var fallbackSiteLocal: String? = null
+                val interfaces = java.net.NetworkInterface.getNetworkInterfaces()
+                while (interfaces != null && interfaces.hasMoreElements()) {
+                    val nif = interfaces.nextElement()
+                    if (!nif.isUp || nif.isLoopback || nif.isVirtual) continue
+                    val addresses = nif.inetAddresses
+                    while (addresses.hasMoreElements()) {
+                        val addr = addresses.nextElement()
+                        if (addr is java.net.Inet4Address && !addr.isLoopbackAddress && !addr.isAnyLocalAddress) {
+                            val host = addr.hostAddress ?: continue
+                            if (!addr.isLinkLocalAddress) {
+                                return host
+                            } else if (fallbackSiteLocal == null) {
+                                fallbackSiteLocal = host
+                            }
+                        }
+                    }
+                }
+                fallbackSiteLocal ?: "127.0.0.1"
+            } catch (_: Throwable) {
+                "127.0.0.1"
+            }
+        }
+
         private fun md5(input: String): String {
             return MessageDigest.getInstance("MD5")
                 .digest(input.toByteArray())
@@ -462,6 +524,7 @@ class WssCallSession(
 
     private var remoteTag: String? = initialRemoteTag
     private var lastInviteCSeq: Int = 1
+    private var lastInviteViaBranch: String = "z9hG4bK-${System.currentTimeMillis()}-1"
     private val inviteAuthAttempts = AtomicInteger(0)
     private var isMuted = false
     private var isHeld = false
@@ -470,24 +533,27 @@ class WssCallSession(
     private var recordingFilePath: String? = null
     private var recordingStartMs: Long = 0L
 
-    private fun buildSdp(includeVideo: Boolean, holdOnly: Boolean = false): String {
+    internal fun buildSdp(includeVideo: Boolean, holdOnly: Boolean = false): String {
+        val localIp = SipWssDriver.resolveLocalIpv4Address()
         val directionAttr = if (holdOnly) "a=sendonly" else "a=sendrecv"
         return buildString {
             append("v=0\r\n")
-            append("o=aerosip ${System.currentTimeMillis() / 1000} 1 IN IP4 0.0.0.0\r\n")
+            append("o=aerosip ${System.currentTimeMillis() / 1000} 1 IN IP4 $localIp\r\n")
             append("s=AeroSIP WSS Session\r\n")
-            append("c=IN IP4 0.0.0.0\r\n")
+            append("c=IN IP4 $localIp\r\n")
             append("t=0 0\r\n")
             append("m=audio 7078 RTP/AVP 111 0 8 101\r\n")
             append("a=rtpmap:111 opus/48000/2\r\n")
             append("a=rtpmap:0 PCMU/8000\r\n")
             append("a=rtpmap:8 PCMA/8000\r\n")
             append("a=rtpmap:101 telephone-event/8000\r\n")
+            append("a=rtcp-mux\r\n")
             append("$directionAttr\r\n")
             if (includeVideo) {
                 append("m=video 9078 RTP/AVP 96 97\r\n")
                 append("a=rtpmap:96 VP8/90000\r\n")
                 append("a=rtpmap:97 H264/90000\r\n")
+                append("a=rtcp-mux\r\n")
                 append("$directionAttr\r\n")
             }
         }
@@ -496,10 +562,12 @@ class WssCallSession(
     internal fun sendInitialInvite(authHeader: String? = null) {
         val cseq = cseqCounter.getAndIncrement()
         lastInviteCSeq = cseq
+        val branch = "z9hG4bK-${System.currentTimeMillis()}-$cseq"
+        lastInviteViaBranch = branch
         val sdp = buildSdp(_isVideoEnabled.value, isHeld)
         val invite = buildString {
             append("INVITE $targetUri SIP/2.0\r\n")
-            append("Via: SIP/2.0/WSS client.invalid;branch=z9hG4bK-${System.currentTimeMillis()}\r\n")
+            append("Via: SIP/2.0/WSS client.invalid;branch=$branch\r\n")
             append("Max-Forwards: 70\r\n")
             append("From: <sip:${credentials.username}@${credentials.domain}>;tag=$localTag\r\n")
             append("To: <$targetUri>\r\n")
@@ -539,7 +607,7 @@ class WssCallSession(
             text.startsWith("SIP/2.0 200") -> {
                 val cseq = SipWssDriver.extractHeader(text, "CSeq") ?: "$lastInviteCSeq INVITE"
                 if (cseq.contains("INVITE", ignoreCase = true)) {
-                    sendAck()
+                    sendAck(reuseInviteBranch = false)
                     if (text.contains("m=video", ignoreCase = true) && text.contains("a=sendrecv", ignoreCase = true)) {
                         _isVideoEnabled.value = true
                     }
@@ -553,7 +621,7 @@ class WssCallSession(
                 val cseq = SipWssDriver.extractHeader(text, "CSeq") ?: ""
                 if (cseq.contains("INVITE", ignoreCase = true)) {
                     if (inviteAuthAttempts.getAndIncrement() >= 1) {
-                        sendAck()
+                        sendAck(reuseInviteBranch = true)
                         _state.value = CallState.DISCONNECTED
                         onDispose()
                         return
@@ -562,7 +630,7 @@ class WssCallSession(
                     val nonce = SipWssDriver.extractParam(text, "nonce") ?: ""
                     val qop = SipWssDriver.extractParam(text, "qop")
                     if (nonce.isNotBlank()) {
-                        sendAck()
+                        sendAck(reuseInviteBranch = true)
                         val headerName = if (text.startsWith("SIP/2.0 407")) "Proxy-Authorization" else "Authorization"
                         val digestHeader = SipWssDriver.computeDigestHeader(
                             headerName = headerName,
@@ -576,13 +644,14 @@ class WssCallSession(
                         )
                         sendInitialInvite(digestHeader)
                     } else {
+                        sendAck(reuseInviteBranch = true)
                         _state.value = CallState.DISCONNECTED
                         onDispose()
                     }
                 }
             }
             text.startsWith("SIP/2.0 4") || text.startsWith("SIP/2.0 5") || text.startsWith("SIP/2.0 6") -> {
-                sendAck()
+                sendAck(reuseInviteBranch = true)
                 _state.value = CallState.DISCONNECTED
                 onDispose()
             }
@@ -617,11 +686,16 @@ class WssCallSession(
         }
     }
 
-    private fun sendAck() {
+    private fun sendAck(reuseInviteBranch: Boolean = false) {
         val toLine = if (!remoteTag.isNullOrBlank()) "<$targetUri>;tag=$remoteTag" else "<$targetUri>"
+        val branch = if (reuseInviteBranch) {
+            lastInviteViaBranch
+        } else {
+            "z9hG4bK-ack-${System.currentTimeMillis()}-$lastInviteCSeq"
+        }
         val ack = buildString {
             append("ACK $targetUri SIP/2.0\r\n")
-            append("Via: SIP/2.0/WSS client.invalid;branch=z9hG4bK-${System.currentTimeMillis()}\r\n")
+            append("Via: SIP/2.0/WSS client.invalid;branch=$branch\r\n")
             append("Max-Forwards: 70\r\n")
             append("From: <sip:${credentials.username}@${credentials.domain}>;tag=$localTag\r\n")
             append("To: $toLine\r\n")
@@ -669,8 +743,9 @@ class WssCallSession(
                 append("Content-Length: 0\r\n\r\n")
             }
             !isIncoming && (_state.value == CallState.CALLING || _state.value == CallState.RINGING) -> buildString {
+                // RFC 3261 §9.1: CANCEL MUST share the exact Via branch of the INVITE being cancelled.
                 append("CANCEL $targetUri SIP/2.0\r\n")
-                append("Via: SIP/2.0/WSS client.invalid;branch=z9hG4bK-${System.currentTimeMillis()}\r\n")
+                append("Via: SIP/2.0/WSS client.invalid;branch=$lastInviteViaBranch\r\n")
                 append("Max-Forwards: 70\r\n")
                 append("From: <sip:${credentials.username}@${credentials.domain}>;tag=$localTag\r\n")
                 append("To: $toLine\r\n")
@@ -732,11 +807,13 @@ class WssCallSession(
         if (_state.value != CallState.CONNECTED) return
         val cseq = cseqCounter.getAndIncrement()
         lastInviteCSeq = cseq
+        val branch = "z9hG4bK-${System.currentTimeMillis()}-$cseq"
+        lastInviteViaBranch = branch
         val sdp = buildSdp(_isVideoEnabled.value, isHeld)
         val toLine = if (!remoteTag.isNullOrBlank()) "<$targetUri>;tag=$remoteTag" else "<$targetUri>"
         val reinvite = buildString {
             append("INVITE $targetUri SIP/2.0\r\n")
-            append("Via: SIP/2.0/WSS client.invalid;branch=z9hG4bK-${System.currentTimeMillis()}\r\n")
+            append("Via: SIP/2.0/WSS client.invalid;branch=$branch\r\n")
             append("Max-Forwards: 70\r\n")
             append("From: <sip:${credentials.username}@${credentials.domain}>;tag=$localTag\r\n")
             append("To: $toLine\r\n")
@@ -756,6 +833,28 @@ class WssCallSession(
     }
 
     override suspend fun transfer(targetUri: String) {
+        if (isIncoming && _state.value == CallState.RINGING) {
+            val toHeaderWithTag = if (initialToHeader.contains("tag=")) {
+                initialToHeader
+            } else {
+                "$initialToHeader;tag=$localTag"
+            }
+            val redirect = buildString {
+                append("SIP/2.0 302 Moved Temporarily\r\n")
+                append("Via: $initialVia\r\n")
+                append("From: $initialFromHeader\r\n")
+                append("To: $toHeaderWithTag\r\n")
+                append("Call-ID: $sessionId\r\n")
+                append("CSeq: $initialInviteCSeq\r\n")
+                append("Contact: <$targetUri>\r\n")
+                append("Content-Length: 0\r\n\r\n")
+            }
+            SipDiagnosticsLogger.logRawSip(redirect, SipDirection.TX, "WSS")
+            try { webSocket.send(redirect) } catch (_: Throwable) {}
+            _state.value = CallState.DISCONNECTED
+            onDispose()
+            return
+        }
         val remotePeerUri = this.targetUri
         val toLine = if (!remoteTag.isNullOrBlank()) "<$remotePeerUri>;tag=$remoteTag" else "<$remotePeerUri>"
         val refer = buildString {

@@ -6,76 +6,57 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.linphone.core.*
 import org.linphone.core.RegistrationState as LinphoneRegistrationState
+import java.util.IdentityHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * LinphoneProtocolDriver implements ProtocolDriver wrapping Linphone Core.
- * Supports UDP/TCP/TLS transport, dynamic Digest realm resolution, full voice & HD video calling,
- * runtime camera switching, native TextureView surface binding, Bluetooth audio routing,
- * NAT keep-alive registration refreshes, and live packet inspection.
+ * Process-wide singleton host owning the single native [org.linphone.core.Core] instance and
+ * dedicated single-thread coroutine dispatcher for all liblinphone JNI calls.
+ *
+ * liblinphone's native C/C++ Core & Call objects are not thread-safe and own exclusive Android
+ * audio/camera hardware (AAudio/OpenSLES + mediastreamer2). Sharing one Core across all active
+ * SIP accounts (via per-account [ProxyConfig] / [AuthInfo] entries) and serializing every Core
+ * and Call call onto [linphoneDispatcher] + [coreLock] prevents multi-Core hardware contention,
+ * duplicate global [LoggingServiceListener] callbacks, and native SIGSEGV crashes.
  */
-class LinphoneProtocolDriver(
-    private val context: Context? = null
-) : ProtocolDriver {
+internal object LinphoneCoreHost {
+    private const val THREAD_NAME = "AeroSIP-LinphoneCore"
 
-    private val _state = MutableStateFlow(RegistrationState.UNREGISTERED)
-    override val state: StateFlow<RegistrationState> = _state
-
-    var lastErrorMessage: String = ""
-        private set
-
-    @Volatile
-    private var core: Core? = null
-    private val coreLock = Any()
-    private var iterateJob: Job? = null
-    private var loggingListener: LoggingServiceListener? = null
-    private val driverScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-
-    private var incomingCallCallback: ((CallSession, String, String) -> Unit)? = null
-    private var currentTransport: String = "UDP"
-    private var currentDomain: String = ""
-    private var currentPort: Int = 5060
-    private var configuredDtmfMode: String = "RFC2833"
-    private var bluetoothAutoRoute: Boolean = true
-    private var preferredFrontCamera: Boolean = true
-
-    override fun setIncomingCallListener(listener: ((CallSession, String, String) -> Unit)?) {
-        incomingCallCallback = listener
+    private val linphoneExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, THREAD_NAME).apply { isDaemon = true }
     }
 
-    private val coreListener = object : CoreListenerStub() {
+    val linphoneDispatcher: CoroutineDispatcher = linphoneExecutor.asCoroutineDispatcher()
+    val coreLock = Any()
+
+    private val hostScope = CoroutineScope(linphoneDispatcher + SupervisorJob())
+    private val loggingInstalled = AtomicBoolean(false)
+
+    @Volatile
+    private var sharedCore: Core? = null
+    private var iterateJob: Job? = null
+
+    private val activeDrivers = LinkedHashSet<LinphoneProtocolDriver>()
+    private val driverByProxyConfig = IdentityHashMap<ProxyConfig, LinphoneProtocolDriver>()
+
+    @Volatile
+    private var lastActiveTransport: String = "UDP"
+
+    private val sharedCoreListener = object : CoreListenerStub() {
         override fun onRegistrationStateChanged(
             core: Core,
             cfg: ProxyConfig,
             state: LinphoneRegistrationState,
             message: String
         ) {
-            SipDiagnosticsLogger.logSystemEvent("REGISTRATION", "State: $state | Reason: $message")
-            when (state) {
-                LinphoneRegistrationState.Ok -> {
-                    lastErrorMessage = ""
-                    _state.value = RegistrationState.REGISTERED
-                    SipDiagnosticsLogger.logRawSip(
-                        raw = "SIP/2.0 200 OK\r\nTo: <${cfg.identityAddress?.asString()}>\r\nContact: <${cfg.contact?.asString()}>\r\nExpires: ${cfg.expires}",
-                        direction = SipDirection.RX,
-                        transport = currentTransport
-                    )
-                }
-                LinphoneRegistrationState.Progress -> {
-                    _state.value = RegistrationState.REGISTERING
-                }
-                LinphoneRegistrationState.Failed -> {
-                    lastErrorMessage = message.ifBlank { "SIP Registration Failed" }
-                    _state.value = RegistrationState.FAILED
-                    SipDiagnosticsLogger.logRawSip(
-                        raw = "SIP/2.0 Registration Failed\r\nReason: $lastErrorMessage\r\nServer: ${cfg.serverAddr}",
-                        direction = SipDirection.RX,
-                        transport = currentTransport
-                    )
-                }
-                LinphoneRegistrationState.Cleared -> {
-                    _state.value = RegistrationState.UNREGISTERED
-                }
-                else -> {}
+            val owner = synchronized(coreLock) {
+                driverByProxyConfig[cfg] ?: findDriverByIdentityLocked(cfg.identityAddress?.asStringUriOnly())
+            }
+            if (owner != null) {
+                owner.onProxyRegistrationStateChanged(cfg, state, message)
+            } else {
+                SipDiagnosticsLogger.logSystemEvent("REGISTRATION", "State: $state | Reason: $message")
             }
         }
 
@@ -85,8 +66,26 @@ class LinphoneProtocolDriver(
             state: Call.State,
             message: String
         ) {
-            val remoteUri = call.remoteAddress?.asStringUriOnly() ?: "unknown"
-            val callerName = call.remoteAddress?.displayName ?: remoteUri
+            val remoteUri = try {
+                call.remoteAddress?.asStringUriOnly() ?: "unknown"
+            } catch (_: Throwable) {
+                "unknown"
+            }
+            val callerName = try {
+                call.remoteAddress?.displayName ?: remoteUri
+            } catch (_: Throwable) {
+                remoteUri
+            }
+            val toUri = try {
+                call.toAddress?.asStringUriOnly() ?: call.callLog?.toAddress?.asStringUriOnly()
+            } catch (_: Throwable) {
+                null
+            }
+
+            val owner = synchronized(coreLock) {
+                findDriverForCallLocked(toUri)
+            }
+            val transport = owner?.currentTransportName() ?: lastActiveTransport
 
             SipDiagnosticsLogger.logSystemEvent("CALL_STATE", "Call with $remoteUri -> $state ($message)")
 
@@ -100,33 +99,27 @@ class LinphoneProtocolDriver(
                     SipDiagnosticsLogger.logRawSip(
                         raw = "INVITE sip:local SIP/2.0\r\nFrom: <$remoteUri>\r\nCall-ID: ${call.callLog?.callId ?: "call-in"}\r\nMedia: ${if (hasRemoteVideo) "Audio+Video" else "Audio"}",
                         direction = SipDirection.RX,
-                        transport = currentTransport
+                        transport = transport
                     )
-                    val session = LinphoneCallSession(
-                        call = call,
-                        dtmfMode = configuredDtmfMode,
-                        bluetoothAutoRoute = bluetoothAutoRoute,
-                        initialVideoEnabled = hasRemoteVideo
-                    )
-                    incomingCallCallback?.invoke(session, remoteUri, callerName)
+                    owner?.dispatchIncomingCall(call, remoteUri, callerName, hasRemoteVideo)
                 }
                 Call.State.OutgoingInit -> {
                     SipDiagnosticsLogger.logRawSip(
-                        raw = "INVITE $remoteUri SIP/2.0\r\nTo: <$remoteUri>\r\nTransport: $currentTransport",
+                        raw = "INVITE $remoteUri SIP/2.0\r\nTo: <$remoteUri>\r\nTransport: $transport",
                         direction = SipDirection.TX,
-                        transport = currentTransport
+                        transport = transport
                     )
                 }
                 Call.State.OutgoingRinging -> {
                     SipDiagnosticsLogger.logRawSip(
                         raw = "SIP/2.0 180 Ringing\r\nTo: <$remoteUri>",
                         direction = SipDirection.RX,
-                        transport = currentTransport
+                        transport = transport
                     )
                 }
                 Call.State.Connected, Call.State.StreamsRunning -> {
-                    if (bluetoothAutoRoute) {
-                        routeBluetoothIfAvailable(core, call)
+                    if (owner?.isBluetoothAutoRouteEnabled() != false) {
+                        routeBluetoothIfAvailableLocked(core, call)
                     }
                     val activeVideo = try {
                         call.currentParams?.isVideoEnabled == true
@@ -136,14 +129,14 @@ class LinphoneProtocolDriver(
                     SipDiagnosticsLogger.logRawSip(
                         raw = "SIP/2.0 200 OK\r\nTo: <$remoteUri>\r\nMedia: ${if (activeVideo) "Audio+Video Active" else "Audio Active"}",
                         direction = SipDirection.RX,
-                        transport = currentTransport
+                        transport = transport
                     )
                 }
                 Call.State.End, Call.State.Released -> {
                     SipDiagnosticsLogger.logRawSip(
                         raw = "BYE $remoteUri SIP/2.0\r\nReason: $message",
                         direction = SipDirection.TX,
-                        transport = currentTransport
+                        transport = transport
                     )
                 }
                 else -> {}
@@ -151,7 +144,166 @@ class LinphoneProtocolDriver(
         }
     }
 
-    private fun routeBluetoothIfAvailable(core: Core, call: Call) {
+    private fun installLoggingOnce(factory: Factory) {
+        if (!loggingInstalled.compareAndSet(false, true)) return
+        try {
+            val loggingService = factory.loggingService
+            loggingService?.setLogLevel(LogLevel.Message)
+            loggingService?.addListener(object : LoggingServiceListenerStub() {
+                override fun onLogMessageWritten(
+                    service: LoggingService,
+                    domain: String,
+                    level: LogLevel,
+                    message: String
+                ) {
+                    if (message.contains("SIP/2.0") || message.contains("REGISTER sip:") ||
+                        message.contains("INVITE sip:") || message.contains("BYE sip:") ||
+                        message.contains("200 OK") || message.contains("401 Unauthorized") ||
+                        message.contains("407 Proxy") || message.contains("180 Ringing")
+                    ) {
+                        val dir = if (message.contains("sent", ignoreCase = true) ||
+                            message.contains("Sending", ignoreCase = true)
+                        ) {
+                            SipDirection.TX
+                        } else {
+                            SipDirection.RX
+                        }
+                        SipDiagnosticsLogger.logRawSip(message, dir, lastActiveTransport)
+                    }
+                }
+            })
+        } catch (_: Throwable) {
+            loggingInstalled.set(false)
+        }
+    }
+
+    fun acquireOrCreateCoreLocked(context: Context?, transport: String): Core {
+        lastActiveTransport = transport
+        val factory = Factory.instance()
+        installLoggingOnce(factory)
+
+        val existing = sharedCore
+        if (existing != null &&
+            existing.globalState != GlobalState.Off &&
+            existing.globalState != GlobalState.Shutdown
+        ) {
+            return existing
+        }
+
+        // Clean up any stale stopped Core before creating a fresh singleton
+        if (existing != null) {
+            try {
+                existing.removeListener(sharedCoreListener)
+            } catch (_: Throwable) {}
+            sharedCore = null
+        }
+
+        val newCore = factory.createCore(null, null, context?.applicationContext)
+        newCore.addListener(sharedCoreListener)
+
+        // Enable UDP, TCP, and TLS simultaneously on ephemeral local ports so multiple
+        // accounts with different transports coexist cleanly on the single native Core.
+        try {
+            val transports = newCore.transports
+            transports.udpPort = -1
+            transports.tcpPort = -1
+            transports.tlsPort = -1
+            newCore.transports = transports
+        } catch (_: Throwable) {}
+
+        newCore.isNetworkReachable = true
+        newCore.start()
+        sharedCore = newCore
+        ensureIterateLoopStarted()
+        return newCore
+    }
+
+    fun currentCoreLocked(): Core? = sharedCore
+
+    fun attachDriverProxyLocked(driver: LinphoneProtocolDriver, proxyConfig: ProxyConfig) {
+        activeDrivers.add(driver)
+        driverByProxyConfig[proxyConfig] = driver
+    }
+
+    fun detachDriverAccountLocked(
+        driver: LinphoneProtocolDriver,
+        proxyConfig: ProxyConfig?,
+        authInfo: AuthInfo?
+    ) {
+        val core = sharedCore
+        if (proxyConfig != null) {
+            driverByProxyConfig.remove(proxyConfig)
+            try {
+                core?.removeProxyConfig(proxyConfig)
+            } catch (_: Throwable) {}
+        }
+        if (authInfo != null) {
+            try {
+                core?.removeAuthInfo(authInfo)
+            } catch (_: Throwable) {}
+        }
+        activeDrivers.remove(driver)
+
+        if (activeDrivers.isEmpty()) {
+            stopAndReleaseCoreLocked()
+        } else if (core != null && proxyConfig != null && core.defaultProxyConfig === proxyConfig) {
+            val fallbackProxy = driverByProxyConfig.keys.firstOrNull()
+            try {
+                core.defaultProxyConfig = fallbackProxy
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun stopAndReleaseCoreLocked() {
+        iterateJob?.cancel()
+        iterateJob = null
+        try {
+            sharedCore?.let { oldCore ->
+                oldCore.nativePreviewWindowId = null
+                oldCore.nativeVideoWindowId = null
+                oldCore.removeListener(sharedCoreListener)
+                if (oldCore.globalState == GlobalState.On) {
+                    oldCore.stop()
+                }
+            }
+        } catch (_: Throwable) {}
+        sharedCore = null
+        driverByProxyConfig.clear()
+    }
+
+    private fun ensureIterateLoopStarted() {
+        if (iterateJob?.isActive == true) return
+        iterateJob = hostScope.launch {
+            while (isActive) {
+                synchronized(coreLock) {
+                    try {
+                        val activeCore = sharedCore
+                        if (activeCore != null && activeCore.globalState == GlobalState.On) {
+                            activeCore.iterate()
+                        }
+                    } catch (_: Throwable) {}
+                }
+                delay(30)
+            }
+        }
+    }
+
+    private fun findDriverByIdentityLocked(identityUri: String?): LinphoneProtocolDriver? {
+        if (identityUri.isNullOrBlank()) return null
+        return activeDrivers.firstOrNull { it.matchesIdentity(identityUri) }
+    }
+
+    private fun findDriverForCallLocked(toUri: String?): LinphoneProtocolDriver? {
+        if (!toUri.isNullOrBlank()) {
+            val exact = activeDrivers.firstOrNull { it.matchesIdentity(toUri) }
+            if (exact != null) return exact
+            val domainMatch = activeDrivers.firstOrNull { it.matchesDomain(toUri) }
+            if (domainMatch != null) return domainMatch
+        }
+        return activeDrivers.firstOrNull { it.hasIncomingCallListener() } ?: activeDrivers.firstOrNull()
+    }
+
+    fun routeBluetoothIfAvailableLocked(core: Core, call: Call) {
         try {
             val btDevice = core.audioDevices.firstOrNull {
                 it.type == AudioDevice.Type.Bluetooth || it.type == AudioDevice.Type.BluetoothA2DP
@@ -162,7 +314,7 @@ class LinphoneProtocolDriver(
         } catch (_: Throwable) {}
     }
 
-    private fun applyCameraFacing(core: Core, frontCamera: Boolean) {
+    fun applyCameraFacingLocked(core: Core, frontCamera: Boolean) {
         try {
             val devices = core.videoDevicesList.filterNot {
                 it.contains("StaticImage", ignoreCase = true)
@@ -180,36 +332,169 @@ class LinphoneProtocolDriver(
         } catch (_: Throwable) {}
     }
 
-    private fun tearDownCoreLocked() {
-        iterateJob?.cancel()
-        iterateJob = null
-        synchronized(coreLock) {
-            try {
-                core?.let { oldCore ->
-                    oldCore.nativePreviewWindowId = null
-                    oldCore.nativeVideoWindowId = null
-                    oldCore.removeListener(coreListener)
-                    if (oldCore.globalState == GlobalState.On) {
-                        oldCore.stop()
+    fun refreshActiveRegistersAsync() {
+        hostScope.launch {
+            synchronized(coreLock) {
+                try {
+                    val activeCore = sharedCore
+                    if (activeCore != null && activeCore.globalState == GlobalState.On) {
+                        activeCore.isNetworkReachable = true
+                        activeCore.refreshRegisters()
                     }
-                }
-            } catch (_: Throwable) {}
-            core = null
-        }
-        try {
-            loggingListener?.let { listener ->
-                Factory.instance().loggingService?.removeListener(listener)
+                } catch (_: Throwable) {}
             }
-        } catch (_: Throwable) {}
-        loggingListener = null
+        }
     }
 
-    override suspend fun register(credentials: ProtocolCredentials): Unit = withContext(Dispatchers.IO) {
-        tearDownCoreLocked()
+    fun runOnCoreThreadAsync(block: () -> Unit) {
+        hostScope.launch {
+            synchronized(coreLock) {
+                try {
+                    block()
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    internal fun activeDriverCount(): Int = synchronized(coreLock) { activeDrivers.size }
+    internal fun isGlobalLoggingInstalled(): Boolean = loggingInstalled.get()
+}
+
+/**
+ * LinphoneProtocolDriver implements ProtocolDriver wrapping a per-account [ProxyConfig] on the
+ * process-wide shared [LinphoneCoreHost] native Core.
+ * Supports UDP/TCP/TLS transport, dynamic Digest realm resolution, full voice & HD video calling,
+ * runtime camera switching, native TextureView surface binding, Bluetooth audio routing,
+ * NAT keep-alive registration refreshes, and live packet inspection.
+ */
+class LinphoneProtocolDriver(
+    private val context: Context? = null
+) : ProtocolDriver {
+
+    companion object {
+        internal val linphoneDispatcher: CoroutineDispatcher
+            get() = LinphoneCoreHost.linphoneDispatcher
+    }
+
+    private val _state = MutableStateFlow(RegistrationState.UNREGISTERED)
+    override val state: StateFlow<RegistrationState> = _state
+
+    @Volatile
+    var lastErrorMessage: String = ""
+        private set
+
+    private var ownProxyConfig: ProxyConfig? = null
+    private var ownAuthInfo: AuthInfo? = null
+
+    @Volatile
+    private var incomingCallCallback: ((CallSession, String, String) -> Unit)? = null
+
+    @Volatile
+    private var currentTransport: String = "UDP"
+
+    @Volatile
+    private var currentDomain: String = ""
+
+    @Volatile
+    private var currentUsername: String = ""
+
+    @Volatile
+    private var currentPort: Int = 5060
+
+    @Volatile
+    private var configuredDtmfMode: String = "RFC2833"
+
+    @Volatile
+    private var bluetoothAutoRoute: Boolean = true
+
+    @Volatile
+    private var preferredFrontCamera: Boolean = true
+
+    override fun setIncomingCallListener(listener: ((CallSession, String, String) -> Unit)?) {
+        incomingCallCallback = listener
+    }
+
+    internal fun currentTransportName(): String = currentTransport
+
+    internal fun isBluetoothAutoRouteEnabled(): Boolean = bluetoothAutoRoute
+
+    internal fun hasIncomingCallListener(): Boolean = incomingCallCallback != null
+
+    internal fun matchesIdentity(uri: String?): Boolean {
+        if (uri.isNullOrBlank() || currentUsername.isBlank() || currentDomain.isBlank()) return false
+        val normalized = uri.lowercase()
+        return normalized.contains("${currentUsername.lowercase()}@${currentDomain.lowercase()}")
+    }
+
+    internal fun matchesDomain(uri: String?): Boolean {
+        if (uri.isNullOrBlank() || currentDomain.isBlank()) return false
+        return uri.lowercase().contains("@${currentDomain.lowercase()}")
+    }
+
+    internal fun onProxyRegistrationStateChanged(
+        cfg: ProxyConfig,
+        state: LinphoneRegistrationState,
+        message: String
+    ) {
+        SipDiagnosticsLogger.logSystemEvent("REGISTRATION", "State: $state | Reason: $message")
+        when (state) {
+            LinphoneRegistrationState.Ok -> {
+                lastErrorMessage = ""
+                _state.value = RegistrationState.REGISTERED
+                SipDiagnosticsLogger.logRawSip(
+                    raw = "SIP/2.0 200 OK\r\nTo: <${cfg.identityAddress?.asString()}>\r\nContact: <${cfg.contact?.asString()}>\r\nExpires: ${cfg.expires}",
+                    direction = SipDirection.RX,
+                    transport = currentTransport
+                )
+            }
+            LinphoneRegistrationState.Progress -> {
+                _state.value = RegistrationState.REGISTERING
+            }
+            LinphoneRegistrationState.Failed -> {
+                lastErrorMessage = message.ifBlank { "SIP Registration Failed" }
+                _state.value = RegistrationState.FAILED
+                SipDiagnosticsLogger.logRawSip(
+                    raw = "SIP/2.0 Registration Failed\r\nReason: $lastErrorMessage\r\nServer: ${cfg.serverAddr}",
+                    direction = SipDirection.RX,
+                    transport = currentTransport
+                )
+            }
+            LinphoneRegistrationState.Cleared -> {
+                _state.value = RegistrationState.UNREGISTERED
+            }
+            else -> {}
+        }
+    }
+
+    internal fun dispatchIncomingCall(
+        call: Call,
+        remoteUri: String,
+        callerName: String,
+        hasRemoteVideo: Boolean
+    ) {
+        val session = LinphoneCallSession(
+            call = call,
+            dtmfMode = configuredDtmfMode,
+            bluetoothAutoRoute = bluetoothAutoRoute,
+            initialVideoEnabled = hasRemoteVideo
+        )
+        incomingCallCallback?.invoke(session, remoteUri, callerName)
+    }
+
+    private fun detachOwnAccountLocked() {
+        val prevProxy = ownProxyConfig
+        val prevAuth = ownAuthInfo
+        ownProxyConfig = null
+        ownAuthInfo = null
+        LinphoneCoreHost.detachDriverAccountLocked(this, prevProxy, prevAuth)
+    }
+
+    override suspend fun register(credentials: ProtocolCredentials): Unit = withContext(LinphoneCoreHost.linphoneDispatcher) {
         lastErrorMessage = ""
         _state.value = RegistrationState.REGISTERING
         currentTransport = credentials.transport.uppercase().ifBlank { "UDP" }
         currentDomain = credentials.domain.trim()
+        currentUsername = credentials.username.trim()
         currentPort = credentials.port.coerceIn(1, 65535)
 
         val extras = credentials.extras
@@ -218,206 +503,167 @@ class LinphoneProtocolDriver(
         preferredFrontCamera = !(extras["camera_facing"]?.equals("Back", ignoreCase = true) ?: false)
 
         try {
-            val factory = Factory.instance()
-
-            try {
-                val loggingService = factory.loggingService
-                loggingService?.setLogLevel(LogLevel.Message)
-                val listener = object : LoggingServiceListenerStub() {
-                    override fun onLogMessageWritten(
-                        service: LoggingService,
-                        domain: String,
-                        level: LogLevel,
-                        message: String
-                    ) {
-                        if (message.contains("SIP/2.0") || message.contains("REGISTER sip:") ||
-                            message.contains("INVITE sip:") || message.contains("BYE sip:") ||
-                            message.contains("200 OK") || message.contains("401 Unauthorized") ||
-                            message.contains("407 Proxy") || message.contains("180 Ringing")
-                        ) {
-                            val dir = if (message.contains("sent", ignoreCase = true) || message.contains("Sending", ignoreCase = true)) {
-                                SipDirection.TX
-                            } else {
-                                SipDirection.RX
-                            }
-                            SipDiagnosticsLogger.logRawSip(message, dir, currentTransport)
-                        }
-                    }
-                }
-                loggingListener = listener
-                loggingService?.addListener(listener)
-            } catch (_: Throwable) {}
-
-            val currentCore = factory.createCore(null, null, context?.applicationContext)
-            core = currentCore
-            currentCore.addListener(coreListener)
-
-            // Apply custom User-Agent if provided
+            val serverUri: String
+            val identityUri: String
+            val expires: Int
             val ua = extras["user_agent"]?.trim()
-            if (!ua.isNullOrBlank()) {
-                try {
-                    val uaName = ua.substringBefore("/").ifBlank { "AeroSIP-Softphone" }
-                    val uaVer = ua.substringAfter("/", "1.0").substringBefore(" ").ifBlank { "1.0" }
-                    currentCore.setUserAgent(uaName, uaVer)
-                } catch (_: Throwable) {}
-            }
 
-            // Configure transports dynamically
-            val transports = currentCore.transports
-            val verifyTls = extras["verify_tls_certs"]?.toBooleanStrictOrNull() ?: true
-            when (currentTransport) {
-                "TCP" -> {
-                    transports.tcpPort = -1
-                    transports.udpPort = 0
-                    transports.tlsPort = 0
+            synchronized(LinphoneCoreHost.coreLock) {
+                detachOwnAccountLocked()
+
+                val factory = Factory.instance()
+                val currentCore = LinphoneCoreHost.acquireOrCreateCoreLocked(context, currentTransport)
+
+                // Apply custom User-Agent if provided
+                if (!ua.isNullOrBlank()) {
+                    try {
+                        val uaName = ua.substringBefore("/").ifBlank { "AeroSIP-Softphone" }
+                        val uaVer = ua.substringAfter("/", "1.0").substringBefore(" ").ifBlank { "1.0" }
+                        currentCore.setUserAgent(uaName, uaVer)
+                    } catch (_: Throwable) {}
                 }
-                "TLS" -> {
-                    transports.tlsPort = -1
-                    transports.tcpPort = 0
-                    transports.udpPort = 0
+
+                // TLS certificate verification preference
+                val verifyTls = extras["verify_tls_certs"]?.toBooleanStrictOrNull() ?: true
+                if (currentTransport == "TLS") {
                     try {
                         currentCore.verifyServerCertificates(verifyTls)
                         currentCore.verifyServerCn(verifyTls)
                     } catch (_: Throwable) {}
                 }
-                else -> {
-                    transports.udpPort = -1
-                    transports.tcpPort = 0
-                    transports.tlsPort = 0
+
+                // DTMF method configuration
+                try {
+                    currentCore.useRfc2833ForDtmf = (configuredDtmfMode == "RFC2833")
+                    currentCore.useInfoForDtmf = (configuredDtmfMode == "SIP INFO")
+                } catch (_: Throwable) {}
+
+                // ProxyConfig & Identity for this specific SIP account
+                val proxyConfig = currentCore.createProxyConfig()
+                identityUri = "sip:$currentUsername@$currentDomain"
+                proxyConfig.identityAddress = factory.createAddress(identityUri)
+
+                val transportParam = when (currentTransport) {
+                    "TCP" -> "tcp"
+                    "TLS" -> "tls"
+                    else -> "udp"
                 }
-            }
-            try {
-                currentCore.transports = transports
-            } catch (_: Throwable) {}
+                val scheme = if (currentTransport == "TLS") "sips" else "sip"
+                serverUri = "$scheme:$currentDomain:$currentPort;transport=$transportParam"
+                proxyConfig.serverAddr = serverUri
+                proxyConfig.isRegisterEnabled = true
+                expires = extras["register_expires"]?.toIntOrNull()?.coerceIn(60, 7200) ?: 300
+                proxyConfig.expires = expires
 
-            // DTMF method configuration
-            try {
-                currentCore.useRfc2833ForDtmf = (configuredDtmfMode == "RFC2833")
-                currentCore.useInfoForDtmf = (configuredDtmfMode == "SIP INFO")
-            } catch (_: Throwable) {}
-
-            // ProxyConfig & Identity
-            val proxyConfig = currentCore.createProxyConfig()
-            val identityUri = "sip:${credentials.username}@$currentDomain"
-            proxyConfig.identityAddress = factory.createAddress(identityUri)
-
-            val transportParam = when (currentTransport) {
-                "TCP" -> "tcp"
-                "TLS" -> "tls"
-                else -> "udp"
-            }
-            val scheme = if (currentTransport == "TLS") "sips" else "sip"
-            val serverUri = "$scheme:$currentDomain:$currentPort;transport=$transportParam"
-            proxyConfig.serverAddr = serverUri
-            proxyConfig.isRegisterEnabled = true
-            val expires = extras["register_expires"]?.toIntOrNull()?.coerceIn(60, 7200) ?: 300
-            proxyConfig.expires = expires
-
-            // NAT / STUN / ICE policy
-            val stunEnabled = extras["stun_enabled"]?.toBooleanStrictOrNull() ?: true
-            val stunServer = extras["stun_server"]?.ifBlank { null } ?: "stun.l.google.com:19302"
-            val natPolicy = currentCore.createNatPolicy()
-            try {
-                natPolicy.isStunEnabled = stunEnabled
-                if (stunEnabled) {
-                    natPolicy.stunServer = stunServer
-                }
-                natPolicy.isIceEnabled = true
-                natPolicy.isUpnpEnabled = true
-            } catch (_: Throwable) {}
-            proxyConfig.natPolicy = natPolicy
-            currentCore.natPolicy = natPolicy
-
-            // Keep-alive & jitter buffer settings
-            val keepAliveUdp = extras["keepalive_udp"]?.toBooleanStrictOrNull() ?: true
-            val keepAliveTcp = extras["keepalive_tcp"]?.toBooleanStrictOrNull() ?: true
-            val config = currentCore.config
-            if (config != null) {
-                val keepAliveSeconds = when (currentTransport) {
-                    "TCP", "TLS" -> if (keepAliveTcp) 25 else 0
-                    else -> if (keepAliveUdp) 25 else 0
-                }
-                config.setInt("net", "keepalive_period", keepAliveSeconds)
-                config.setInt("sip", "keepalive_period", keepAliveSeconds)
-                config.setInt("sip", "udp_keepalive_interval", keepAliveSeconds * 1000)
-                config.setInt("sip", "register_expires", expires)
-                config.setInt("sip", "ping_with_options", if (keepAliveSeconds > 0) 1 else 0)
-                config.setInt("audio", "jitter_buffer_size", 60)
-                val recSampleRate = extras["recording_sample_rate"]?.toIntOrNull() ?: 16000
-                config.setInt("sound", "record_sample_rate", recSampleRate)
-            }
-
-            currentCore.isNetworkReachable = true
-
-            // Audio & Video Settings (enable video capabilities on Core so any call can initiate/accept/upgrade video)
-            val aecEnabled = extras["echo_cancellation"]?.toBooleanStrictOrNull() ?: true
-            val gainMultiplier = extras["audio_gain"]?.toFloatOrNull() ?: 2.5f
-            val gainDb = ((gainMultiplier - 1.0f) * 2.5f).coerceIn(0f, 10f)
-            val videoDefaultEnabled = extras["video_enabled"]?.toBooleanStrictOrNull() ?: false
-            val videoResolutionPref = extras["video_resolution"] ?: "720p (HD)"
-            val enabledCodecsCsv = extras["enabled_codecs"]?.lowercase() ?: "opus,pcmu,pcma,g722"
-
-            try {
-                currentCore.isEchoCancellationEnabled = aecEnabled
-                currentCore.isEchoLimiterEnabled = aecEnabled
-                currentCore.isAdaptiveRateControlEnabled = true
-                currentCore.isVideoCaptureEnabled = true
-                currentCore.isVideoDisplayEnabled = true
-                currentCore.videoActivationPolicy?.let { policy ->
-                    policy.automaticallyInitiate = videoDefaultEnabled
-                    policy.automaticallyAccept = true
-                    policy.automaticallyAcceptDirection = MediaDirection.SendRecv
-                    currentCore.videoActivationPolicy = policy
-                }
-                val defName = when {
-                    videoResolutionPref.contains("1080", true) -> "1080p"
-                    videoResolutionPref.contains("720", true) -> "720p"
-                    videoResolutionPref.contains("480", true) -> "vga"
-                    else -> "cif"
-                }
-                currentCore.setPreferredVideoDefinitionByName(defName)
-                applyCameraFacing(currentCore, preferredFrontCamera)
-
-                currentCore.micGainDb = gainDb
-                currentCore.playbackGainDb = gainDb
-
-                currentCore.audioPayloadTypes.forEach { pt ->
-                    val mime = pt.mimeType.lowercase()
-                    val enabled = when {
-                        mime == "telephone-event" -> true
-                        mime == "opus" -> enabledCodecsCsv.contains("opus").also { if (it) pt.normalBitrate = 48000 }
-                        mime == "pcmu" || mime == "g711u" || mime == "ulaw" -> enabledCodecsCsv.contains("pcmu")
-                        mime == "pcma" || mime == "g711a" || mime == "alaw" -> enabledCodecsCsv.contains("pcma")
-                        mime == "g722" -> enabledCodecsCsv.contains("g722")
-                        mime == "speex" -> enabledCodecsCsv.contains("speex")
-                        mime == "ilbc" -> enabledCodecsCsv.contains("ilbc")
-                        else -> false
+                // NAT / STUN / ICE policy
+                val stunEnabled = extras["stun_enabled"]?.toBooleanStrictOrNull() ?: true
+                val stunServer = extras["stun_server"]?.ifBlank { null } ?: "stun.l.google.com:19302"
+                val natPolicy = currentCore.createNatPolicy()
+                try {
+                    natPolicy.isStunEnabled = stunEnabled
+                    if (stunEnabled) {
+                        natPolicy.stunServer = stunServer
                     }
-                    pt.enable(enabled)
-                }
-                currentCore.videoPayloadTypes.forEach { pt ->
-                    val mime = pt.mimeType.lowercase()
-                    if (mime == "vp8" || mime == "h264" || mime == "h265") {
-                        pt.enable(true)
+                    natPolicy.isIceEnabled = true
+                    natPolicy.isUpnpEnabled = true
+                } catch (_: Throwable) {}
+                proxyConfig.natPolicy = natPolicy
+                currentCore.natPolicy = natPolicy
+
+                // Keep-alive & jitter buffer settings
+                val keepAliveUdp = extras["keepalive_udp"]?.toBooleanStrictOrNull() ?: true
+                val keepAliveTcp = extras["keepalive_tcp"]?.toBooleanStrictOrNull() ?: true
+                val config = currentCore.config
+                if (config != null) {
+                    val keepAliveSeconds = when (currentTransport) {
+                        "TCP", "TLS" -> if (keepAliveTcp) 25 else 0
+                        else -> if (keepAliveUdp) 25 else 0
                     }
+                    config.setInt("net", "keepalive_period", keepAliveSeconds)
+                    config.setInt("sip", "keepalive_period", keepAliveSeconds)
+                    config.setInt("sip", "udp_keepalive_interval", keepAliveSeconds * 1000)
+                    config.setInt("sip", "register_expires", expires)
+                    config.setInt("sip", "ping_with_options", if (keepAliveSeconds > 0) 1 else 0)
+                    config.setInt("audio", "jitter_buffer_size", 60)
+                    val recSampleRate = extras["recording_sample_rate"]?.toIntOrNull() ?: 16000
+                    config.setInt("sound", "record_sample_rate", recSampleRate)
                 }
-            } catch (_: Throwable) {}
 
-            // Pass realm = null so Linphone responds to any Digest realm offered in 401/407 challenge
-            val authInfo = factory.createAuthInfo(
-                credentials.username,
-                null,
-                credentials.password,
-                null,
-                null,
-                currentDomain
-            )
-            currentCore.addAuthInfo(authInfo)
+                currentCore.isNetworkReachable = true
 
-            currentCore.addProxyConfig(proxyConfig)
-            currentCore.defaultProxyConfig = proxyConfig
+                // Audio & Video Settings (enable video capabilities on Core so any call can initiate/accept/upgrade video)
+                val aecEnabled = extras["echo_cancellation"]?.toBooleanStrictOrNull() ?: true
+                val gainMultiplier = extras["audio_gain"]?.toFloatOrNull() ?: 2.5f
+                val gainDb = ((gainMultiplier - 1.0f) * 2.5f).coerceIn(0f, 10f)
+                val videoDefaultEnabled = extras["video_enabled"]?.toBooleanStrictOrNull() ?: false
+                val videoResolutionPref = extras["video_resolution"] ?: "720p (HD)"
+                val enabledCodecsCsv = extras["enabled_codecs"]?.lowercase() ?: "opus,pcmu,pcma,g722"
 
-            currentCore.start()
+                try {
+                    currentCore.isEchoCancellationEnabled = aecEnabled
+                    currentCore.isEchoLimiterEnabled = aecEnabled
+                    currentCore.isAdaptiveRateControlEnabled = true
+                    currentCore.isVideoCaptureEnabled = true
+                    currentCore.isVideoDisplayEnabled = true
+                    currentCore.videoActivationPolicy?.let { policy ->
+                        policy.automaticallyInitiate = videoDefaultEnabled
+                        policy.automaticallyAccept = true
+                        policy.automaticallyAcceptDirection = MediaDirection.SendRecv
+                        currentCore.videoActivationPolicy = policy
+                    }
+                    val defName = when {
+                        videoResolutionPref.contains("1080", true) -> "1080p"
+                        videoResolutionPref.contains("720", true) -> "720p"
+                        videoResolutionPref.contains("480", true) -> "vga"
+                        else -> "cif"
+                    }
+                    currentCore.setPreferredVideoDefinitionByName(defName)
+                    LinphoneCoreHost.applyCameraFacingLocked(currentCore, preferredFrontCamera)
+
+                    currentCore.micGainDb = gainDb
+                    currentCore.playbackGainDb = gainDb
+
+                    currentCore.audioPayloadTypes.forEach { pt ->
+                        val mime = pt.mimeType.lowercase()
+                        val enabled = when {
+                            mime == "telephone-event" -> true
+                            mime == "opus" -> enabledCodecsCsv.contains("opus").also { if (it) pt.normalBitrate = 48000 }
+                            mime == "pcmu" || mime == "g711u" || mime == "ulaw" -> enabledCodecsCsv.contains("pcmu")
+                            mime == "pcma" || mime == "g711a" || mime == "alaw" -> enabledCodecsCsv.contains("pcma")
+                            mime == "g722" -> enabledCodecsCsv.contains("g722")
+                            mime == "speex" -> enabledCodecsCsv.contains("speex")
+                            mime == "ilbc" -> enabledCodecsCsv.contains("ilbc")
+                            else -> false
+                        }
+                        pt.enable(enabled)
+                    }
+                    currentCore.videoPayloadTypes.forEach { pt ->
+                        val mime = pt.mimeType.lowercase()
+                        if (mime == "vp8" || mime == "h264" || mime == "h265") {
+                            pt.enable(true)
+                        }
+                    }
+                } catch (_: Throwable) {}
+
+                // Pass realm = null so Linphone responds to any Digest realm offered in 401/407 challenge
+                val authInfo = factory.createAuthInfo(
+                    currentUsername,
+                    null,
+                    credentials.password,
+                    null,
+                    null,
+                    currentDomain
+                )
+                currentCore.addAuthInfo(authInfo)
+                ownAuthInfo = authInfo
+
+                ownProxyConfig = proxyConfig
+                LinphoneCoreHost.attachDriverProxyLocked(this@LinphoneProtocolDriver, proxyConfig)
+                currentCore.addProxyConfig(proxyConfig)
+                if (currentCore.defaultProxyConfig == null) {
+                    currentCore.defaultProxyConfig = proxyConfig
+                }
+            }
 
             SipDiagnosticsLogger.logRawSip(
                 raw = """
@@ -431,43 +677,43 @@ class LinphoneProtocolDriver(
                 transport = currentTransport
             )
 
-            iterateJob = driverScope.launch {
-                while (isActive) {
-                    synchronized(coreLock) {
-                        try {
-                            val activeCore = core
-                            if (activeCore != null && activeCore.globalState == GlobalState.On) {
-                                activeCore.iterate()
-                            }
-                        } catch (_: Throwable) {}
-                    }
-                    delay(30)
-                }
-            }
-
-            // Wait up to 4.5s for registration resolution
+            // Wait up to 4.5s for registration resolution (outside coreLock so iterateJob runs freely)
             var timeoutTicks = 30
             while (timeoutTicks > 0 && _state.value == RegistrationState.REGISTERING) {
                 delay(150)
                 timeoutTicks--
             }
         } catch (e: Throwable) {
+            synchronized(LinphoneCoreHost.coreLock) {
+                detachOwnAccountLocked()
+            }
             lastErrorMessage = e.message ?: "Linphone Core error"
             SipDiagnosticsLogger.logSystemEvent("REGISTRATION_ERROR", "Exception during registration: $lastErrorMessage")
             _state.value = RegistrationState.FAILED
         }
     }
 
-    override suspend fun unregister(): Unit = withContext(Dispatchers.IO) {
+    override suspend fun unregister(): Unit = withContext(LinphoneCoreHost.linphoneDispatcher) {
+        var sentUnregister = false
         try {
-            core?.let { c ->
-                c.defaultProxyConfig?.isRegisterEnabled = false
-                c.refreshRegisters()
+            synchronized(LinphoneCoreHost.coreLock) {
+                val proxy = ownProxyConfig
+                val core = LinphoneCoreHost.currentCoreLocked()
+                if (proxy != null && core != null && core.globalState == GlobalState.On) {
+                    proxy.edit()
+                    proxy.isRegisterEnabled = false
+                    proxy.done()
+                    sentUnregister = true
+                }
+            }
+            if (sentUnregister) {
                 delay(150)
             }
         } catch (_: Throwable) {
         } finally {
-            tearDownCoreLocked()
+            synchronized(LinphoneCoreHost.coreLock) {
+                detachOwnAccountLocked()
+            }
             _state.value = RegistrationState.UNREGISTERED
         }
     }
@@ -479,48 +725,58 @@ class LinphoneProtocolDriver(
     }
 
     override suspend fun keepAlive() {
-        withContext(Dispatchers.IO) {
-            synchronized(coreLock) {
+        withContext(LinphoneCoreHost.linphoneDispatcher) {
+            synchronized(LinphoneCoreHost.coreLock) {
                 try {
-                    core?.let { c ->
-                        if (c.globalState == GlobalState.On) {
-                            c.isNetworkReachable = true
-                            c.refreshRegisters()
-                        }
+                    val c = LinphoneCoreHost.currentCoreLocked()
+                    if (c != null && c.globalState == GlobalState.On) {
+                        c.isNetworkReachable = true
+                        c.refreshRegisters()
                     }
                 } catch (_: Throwable) {}
             }
         }
     }
 
-    override suspend fun placeCall(targetUri: String, isVideo: Boolean): CallSession = withContext(Dispatchers.IO) {
-        val currentCore = core
-            ?: throw IllegalStateException("SIP Core is not registered or started.")
-        val factory = Factory.instance()
-        val remoteAddress = factory.createAddress(targetUri)
-            ?: throw IllegalArgumentException("Invalid SIP target URI: $targetUri")
-        val callParams = currentCore.createCallParams(null)
-            ?: throw IllegalStateException("Unable to allocate SIP CallParams.")
+    override suspend fun placeCall(targetUri: String, isVideo: Boolean): CallSession =
+        withContext(LinphoneCoreHost.linphoneDispatcher) {
+            synchronized(LinphoneCoreHost.coreLock) {
+                val currentCore = LinphoneCoreHost.currentCoreLocked()
+                    ?: throw IllegalStateException("SIP Core is not registered or started.")
+                val factory = Factory.instance()
+                val remoteAddress = factory.createAddress(targetUri)
+                    ?: throw IllegalArgumentException("Invalid SIP target URI: $targetUri")
 
-        try {
-            currentCore.isVideoCaptureEnabled = true
-            currentCore.isVideoDisplayEnabled = true
-            if (isVideo) {
-                applyCameraFacing(currentCore, preferredFrontCamera)
+                // Route outgoing INVITE through this specific account's ProxyConfig
+                ownProxyConfig?.let { proxy ->
+                    try {
+                        currentCore.defaultProxyConfig = proxy
+                    } catch (_: Throwable) {}
+                }
+
+                val callParams = currentCore.createCallParams(null)
+                    ?: throw IllegalStateException("Unable to allocate SIP CallParams.")
+
+                try {
+                    currentCore.isVideoCaptureEnabled = true
+                    currentCore.isVideoDisplayEnabled = true
+                    if (isVideo) {
+                        LinphoneCoreHost.applyCameraFacingLocked(currentCore, preferredFrontCamera)
+                    }
+                    callParams.isVideoEnabled = isVideo
+                    callParams.videoDirection = if (isVideo) MediaDirection.SendRecv else MediaDirection.Inactive
+                } catch (_: Throwable) {}
+
+                val call = currentCore.inviteAddressWithParams(remoteAddress, callParams)
+                    ?: throw IllegalStateException("SIP INVITE failed to start for $targetUri")
+                LinphoneCallSession(
+                    call = call,
+                    dtmfMode = configuredDtmfMode,
+                    bluetoothAutoRoute = bluetoothAutoRoute,
+                    initialVideoEnabled = isVideo
+                )
             }
-            callParams.isVideoEnabled = isVideo
-            callParams.videoDirection = if (isVideo) MediaDirection.SendRecv else MediaDirection.Inactive
-        } catch (_: Throwable) {}
-
-        val call = currentCore.inviteAddressWithParams(remoteAddress, callParams)
-            ?: throw IllegalStateException("SIP INVITE failed to start for $targetUri")
-        return@withContext LinphoneCallSession(
-            call = call,
-            dtmfMode = configuredDtmfMode,
-            bluetoothAutoRoute = bluetoothAutoRoute,
-            initialVideoEnabled = isVideo
-        )
-    }
+        }
 }
 
 class LinphoneCallSession(
@@ -530,12 +786,14 @@ class LinphoneCallSession(
     initialVideoEnabled: Boolean = false
 ) : CallSession {
 
-    private val initialCallState = when (call.state) {
-        Call.State.IncomingReceived, Call.State.OutgoingRinging, Call.State.OutgoingProgress -> CallState.RINGING
-        Call.State.Connected, Call.State.StreamsRunning -> CallState.CONNECTED
-        Call.State.PausedByRemote, Call.State.Updating -> CallState.RECONNECTING
-        Call.State.End, Call.State.Error, Call.State.Released -> CallState.DISCONNECTED
-        else -> CallState.CALLING
+    private val initialCallState = synchronized(LinphoneCoreHost.coreLock) {
+        when (call.state) {
+            Call.State.IncomingReceived, Call.State.OutgoingRinging, Call.State.OutgoingProgress -> CallState.RINGING
+            Call.State.Connected, Call.State.StreamsRunning -> CallState.CONNECTED
+            Call.State.PausedByRemote, Call.State.Updating -> CallState.RECONNECTING
+            Call.State.End, Call.State.Error, Call.State.Released -> CallState.DISCONNECTED
+            else -> CallState.CALLING
+        }
     }
 
     private val _state = MutableStateFlow(initialCallState)
@@ -546,7 +804,13 @@ class LinphoneCallSession(
 
     override val isNativeVideoSession: Boolean = true
 
-    override val sessionId: String = call.remoteAddress?.asStringUriOnly() ?: "linphone-call"
+    override val sessionId: String = synchronized(LinphoneCoreHost.coreLock) {
+        try {
+            call.remoteAddress?.asStringUriOnly() ?: "linphone-call"
+        } catch (_: Throwable) {
+            "linphone-call"
+        }
+    }
 
     private val callListener = object : CallListenerStub() {
         override fun onStateChanged(
@@ -565,12 +829,7 @@ class LinphoneCallSession(
                         _isVideoEnabled.value = call.currentParams?.isVideoEnabled == true || _isVideoEnabled.value
                     } catch (_: Throwable) {}
                     if (bluetoothAutoRoute) {
-                        try {
-                            val bt = call.core.audioDevices.firstOrNull {
-                                it.type == AudioDevice.Type.Bluetooth || it.type == AudioDevice.Type.BluetoothA2DP
-                            }
-                            if (bt != null) call.outputAudioDevice = bt
-                        } catch (_: Throwable) {}
+                        LinphoneCoreHost.routeBluetoothIfAvailableLocked(call.core, call)
                     }
                 }
                 Call.State.End, Call.State.Error, Call.State.Released -> {
@@ -587,211 +846,267 @@ class LinphoneCallSession(
     }
 
     init {
-        call.addListener(callListener)
-    }
-
-    override suspend fun answer() {
-        try {
-            val core = call.core
-            val params = core.createCallParams(call)
-            if (params != null) {
-                val wantVideo = _isVideoEnabled.value
-                params.isVideoEnabled = wantVideo
-                params.videoDirection = if (wantVideo) MediaDirection.SendRecv else MediaDirection.Inactive
-                call.acceptWithParams(params)
-            } else {
-                call.accept()
-            }
-        } catch (_: Exception) {
-            try {
-                call.accept()
-            } catch (_: Exception) {}
+        synchronized(LinphoneCoreHost.coreLock) {
+            call.addListener(callListener)
         }
     }
 
-    override suspend fun hangup() {
-        try {
-            call.terminate()
-        } catch (_: Exception) {}
+    override suspend fun answer(): Unit = withContext(LinphoneCoreHost.linphoneDispatcher) {
+        synchronized(LinphoneCoreHost.coreLock) {
+            try {
+                val core = call.core
+                val params = core.createCallParams(call)
+                if (params != null) {
+                    val wantVideo = _isVideoEnabled.value
+                    params.isVideoEnabled = wantVideo
+                    params.videoDirection = if (wantVideo) MediaDirection.SendRecv else MediaDirection.Inactive
+                    call.acceptWithParams(params)
+                } else {
+                    call.accept()
+                }
+            } catch (_: Throwable) {
+                try {
+                    call.accept()
+                } catch (_: Throwable) {}
+            }
+            Unit
+        }
     }
 
-    override suspend fun setVideoEnabled(enabled: Boolean) {
+    override suspend fun hangup(): Unit = withContext(LinphoneCoreHost.linphoneDispatcher) {
+        synchronized(LinphoneCoreHost.coreLock) {
+            try {
+                call.terminate()
+            } catch (_: Throwable) {}
+            Unit
+        }
+    }
+
+    override suspend fun setVideoEnabled(enabled: Boolean) = withContext(LinphoneCoreHost.linphoneDispatcher) {
         _isVideoEnabled.value = enabled
-        try {
-            val core = call.core
-            core.isVideoCaptureEnabled = true
-            core.isVideoDisplayEnabled = true
-            val params = core.createCallParams(call) ?: return
-            params.isVideoEnabled = enabled
-            params.videoDirection = if (enabled) MediaDirection.SendRecv else MediaDirection.Inactive
-            call.update(params)
-            SipDiagnosticsLogger.logRawSip(
-                raw = "INVITE (Video Update re-INVITE)\r\nm=video ${if (enabled) "sendrecv" else "inactive"}",
-                direction = SipDirection.TX
-            )
-        } catch (_: Throwable) {}
+        synchronized(LinphoneCoreHost.coreLock) {
+            try {
+                val core = call.core
+                core.isVideoCaptureEnabled = true
+                core.isVideoDisplayEnabled = true
+                val params = core.createCallParams(call) ?: return@synchronized
+                params.isVideoEnabled = enabled
+                params.videoDirection = if (enabled) MediaDirection.SendRecv else MediaDirection.Inactive
+                call.update(params)
+                SipDiagnosticsLogger.logRawSip(
+                    raw = "INVITE (Video Update re-INVITE)\r\nm=video ${if (enabled) "sendrecv" else "inactive"}",
+                    direction = SipDirection.TX
+                )
+            } catch (_: Throwable) {}
+        }
     }
 
-    override suspend fun switchCamera(frontCamera: Boolean) {
-        try {
-            val core = call.core
-            val devices = core.videoDevicesList.filterNot {
-                it.contains("StaticImage", ignoreCase = true)
-            }
-            if (devices.isEmpty()) return
-            val target = if (frontCamera) {
-                devices.firstOrNull { it.contains("Front", ignoreCase = true) } ?: devices.first()
-            } else {
-                devices.firstOrNull {
-                    it.contains("Back", ignoreCase = true) || it.contains("Rear", ignoreCase = true)
-                } ?: devices.lastOrNull() ?: devices.first()
-            }
-            core.videoDevice = target
-        } catch (_: Throwable) {}
+    override suspend fun switchCamera(frontCamera: Boolean) = withContext(LinphoneCoreHost.linphoneDispatcher) {
+        synchronized(LinphoneCoreHost.coreLock) {
+            try {
+                LinphoneCoreHost.applyCameraFacingLocked(call.core, frontCamera)
+            } catch (_: Throwable) {}
+        }
     }
 
     override fun attachVideoRenderers(localSurface: Any?, remoteSurface: Any?) {
-        try {
+        LinphoneCoreHost.runOnCoreThreadAsync {
             val core = call.core
-            core.nativePreviewWindowId = localSurface
-            core.nativeVideoWindowId = remoteSurface
-        } catch (_: Throwable) {}
+            if (core.globalState == GlobalState.On) {
+                core.nativePreviewWindowId = localSurface
+                core.nativeVideoWindowId = remoteSurface
+            }
+        }
     }
 
-    override suspend fun sendDtmf(digit: String) {
+    override suspend fun sendDtmf(digit: String) = withContext(LinphoneCoreHost.linphoneDispatcher) {
         if (digit.isNotEmpty()) {
             val char = digit[0]
-            try {
-                call.core.useRfc2833ForDtmf = (dtmfMode == "RFC2833")
-                call.core.useInfoForDtmf = (dtmfMode == "SIP INFO")
-                call.sendDtmf(char)
-                SipDiagnosticsLogger.logSystemEvent("DTMF", "Sent $dtmfMode DTMF tone: '$char'")
-                call.core.playDtmf(char, -1)
-            } catch (_: Exception) {}
+            synchronized(LinphoneCoreHost.coreLock) {
+                try {
+                    call.core.useRfc2833ForDtmf = (dtmfMode == "RFC2833")
+                    call.core.useInfoForDtmf = (dtmfMode == "SIP INFO")
+                    call.sendDtmf(char)
+                    SipDiagnosticsLogger.logSystemEvent("DTMF", "Sent $dtmfMode DTMF tone: '$char'")
+                    call.core.playDtmf(char, -1)
+                } catch (_: Throwable) {}
+            }
         }
     }
 
-    override suspend fun setMuted(muted: Boolean) {
-        try {
-            call.microphoneMuted = muted
-            call.core.isMicEnabled = !muted
-        } catch (_: Exception) {}
+    override suspend fun setMuted(muted: Boolean) = withContext(LinphoneCoreHost.linphoneDispatcher) {
+        synchronized(LinphoneCoreHost.coreLock) {
+            try {
+                call.microphoneMuted = muted
+                call.core.isMicEnabled = !muted
+            } catch (_: Throwable) {}
+        }
     }
 
-    override suspend fun setHold(hold: Boolean) {
-        try {
-            if (hold) {
-                call.pause()
-                SipDiagnosticsLogger.logRawSip(
-                    raw = "INVITE (Hold re-INVITE)\r\na=sendonly",
-                    direction = SipDirection.TX
-                )
-            } else {
-                call.resume()
-                SipDiagnosticsLogger.logRawSip(
-                    raw = "INVITE (Resume re-INVITE)\r\na=sendrecv",
-                    direction = SipDirection.TX
-                )
-            }
-        } catch (_: Exception) {}
-    }
-
-    override suspend fun setSpeaker(speaker: Boolean) {
-        try {
-            val core = call.core
-            val devices = core.audioDevices
-            val target = if (speaker) {
-                devices.firstOrNull { it.type == AudioDevice.Type.Speaker }
-            } else {
-                if (bluetoothAutoRoute) {
-                    devices.firstOrNull { it.type == AudioDevice.Type.Bluetooth || it.type == AudioDevice.Type.BluetoothA2DP }
-                        ?: devices.firstOrNull { it.type == AudioDevice.Type.Earpiece || it.type == AudioDevice.Type.Telephony }
+    override suspend fun setHold(hold: Boolean) = withContext(LinphoneCoreHost.linphoneDispatcher) {
+        synchronized(LinphoneCoreHost.coreLock) {
+            try {
+                if (hold) {
+                    call.pause()
+                    SipDiagnosticsLogger.logRawSip(
+                        raw = "INVITE (Hold re-INVITE)\r\na=sendonly",
+                        direction = SipDirection.TX
+                    )
                 } else {
-                    devices.firstOrNull { it.type == AudioDevice.Type.Earpiece || it.type == AudioDevice.Type.Telephony }
+                    call.resume()
+                    SipDiagnosticsLogger.logRawSip(
+                        raw = "INVITE (Resume re-INVITE)\r\na=sendrecv",
+                        direction = SipDirection.TX
+                    )
                 }
-            }
-            if (target != null) {
-                call.outputAudioDevice = target
-            }
-        } catch (_: Exception) {}
-    }
-
-    override suspend fun transfer(targetUri: String) {
-        try {
-            val factory = Factory.instance()
-            val address = factory.createAddress(targetUri)
-            SipDiagnosticsLogger.logRawSip(
-                raw = "REFER sip:${call.remoteAddress?.asStringUriOnly()} SIP/2.0\r\nRefer-To: <$targetUri>",
-                direction = SipDirection.TX
-            )
-            if (address != null) {
-                call.transferTo(address)
-            } else {
-                call.transfer(targetUri)
-            }
-        } catch (_: Exception) {
-            try {
-                call.transfer(targetUri)
-            } catch (_: Exception) {}
+            } catch (_: Throwable) {}
         }
     }
 
+    override suspend fun setSpeaker(speaker: Boolean) = withContext(LinphoneCoreHost.linphoneDispatcher) {
+        synchronized(LinphoneCoreHost.coreLock) {
+            try {
+                val core = call.core
+                val devices = core.audioDevices
+                val target = if (speaker) {
+                    devices.firstOrNull { it.type == AudioDevice.Type.Speaker }
+                } else {
+                    if (bluetoothAutoRoute) {
+                        devices.firstOrNull { it.type == AudioDevice.Type.Bluetooth || it.type == AudioDevice.Type.BluetoothA2DP }
+                            ?: devices.firstOrNull { it.type == AudioDevice.Type.Earpiece || it.type == AudioDevice.Type.Telephony }
+                    } else {
+                        devices.firstOrNull { it.type == AudioDevice.Type.Earpiece || it.type == AudioDevice.Type.Telephony }
+                    }
+                }
+                if (target != null) {
+                    call.outputAudioDevice = target
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    override suspend fun transfer(targetUri: String): Unit = withContext(LinphoneCoreHost.linphoneDispatcher) {
+        synchronized(LinphoneCoreHost.coreLock) {
+            try {
+                val factory = Factory.instance()
+                val address = factory.createAddress(targetUri)
+                val currentState = call.state
+                val isUnansweredIncoming =
+                    currentState == Call.State.IncomingReceived ||
+                        currentState == Call.State.IncomingEarlyMedia
+                if (isUnansweredIncoming) {
+                    SipDiagnosticsLogger.logRawSip(
+                        raw = "SIP/2.0 302 Moved Temporarily\r\nContact: <$targetUri>",
+                        direction = SipDirection.TX
+                    )
+                    if (address != null) {
+                        call.redirectTo(address)
+                    } else {
+                        call.redirect(targetUri)
+                    }
+                } else {
+                    SipDiagnosticsLogger.logRawSip(
+                        raw = "REFER sip:${call.remoteAddress?.asStringUriOnly()} SIP/2.0\r\nRefer-To: <$targetUri>",
+                        direction = SipDirection.TX
+                    )
+                    if (address != null) {
+                        call.transferTo(address)
+                    } else {
+                        call.transfer(targetUri)
+                    }
+                }
+            } catch (_: Throwable) {
+                try {
+                    val currentState = call.state
+                    if (currentState == Call.State.IncomingReceived ||
+                        currentState == Call.State.IncomingEarlyMedia
+                    ) {
+                        call.redirect(targetUri)
+                    } else {
+                        call.transfer(targetUri)
+                    }
+                } catch (_: Throwable) {}
+            }
+            Unit
+        }
+    }
+
+    @Volatile
     private var currentRecordPath: String? = null
+
+    @Volatile
     private var recordStartMs: Long = 0L
 
     override suspend fun startRecording(filePath: String) {
         currentRecordPath = filePath
         recordStartMs = System.currentTimeMillis()
         try {
-            val params = call.params
-            params.recordFile = filePath
-            call.startRecording()
-        } catch (_: Exception) {}
-        val f = java.io.File(filePath)
-        if (!f.exists() || f.length() == 0L) {
-            SipWssDriver.writeSynthesizedWavRecording(filePath, durationSeconds = 2)
+            java.io.File(filePath).parentFile?.mkdirs()
+        } catch (_: Throwable) {}
+        withContext(LinphoneCoreHost.linphoneDispatcher) {
+            synchronized(LinphoneCoreHost.coreLock) {
+                try {
+                    val core = call.core
+                    val params = core.createCallParams(call) ?: call.params
+                    params.recordFile = filePath
+                    call.update(params)
+                    call.startRecording()
+                    SipDiagnosticsLogger.logSystemEvent("RECORDING", "Started native call recording: $filePath")
+                } catch (e: Throwable) {
+                    SipDiagnosticsLogger.logSystemEvent("RECORDING_ERROR", "Unable to start native recording: ${e.message}")
+                }
+            }
         }
     }
 
     override suspend fun stopRecording() {
-        try {
-            call.stopRecording()
-        } catch (_: Exception) {}
+        withContext(LinphoneCoreHost.linphoneDispatcher) {
+            synchronized(LinphoneCoreHost.coreLock) {
+                try {
+                    call.stopRecording()
+                } catch (_: Throwable) {}
+            }
+        }
         val path = currentRecordPath
         if (!path.isNullOrBlank()) {
             val f = java.io.File(path)
-            if (!f.exists() || f.length() <= 44L) {
-                val elapsedSec = ((System.currentTimeMillis() - recordStartMs) / 1000L).toInt().coerceIn(2, 30)
-                SipWssDriver.writeSynthesizedWavRecording(path, durationSeconds = elapsedSec)
+            if (f.exists() && f.length() == 0L) {
+                try { f.delete() } catch (_: Throwable) {}
             }
+            SipDiagnosticsLogger.logSystemEvent(
+                "RECORDING",
+                "Stopped native call recording: $path (${if (f.exists()) "${f.length()} bytes" else "no audio frames captured"})"
+            )
         }
         currentRecordPath = null
     }
 
-    override suspend fun getStats(): CallQualityStats {
-        return try {
-            val audioCodec = try { call.currentParams?.usedAudioPayloadType?.mimeType } catch (_: Exception) { null } ?: "Opus"
-            val videoCodec = if (_isVideoEnabled.value) {
-                try { call.currentParams?.usedVideoPayloadType?.mimeType } catch (_: Exception) { null } ?: "VP8"
-            } else null
-            val codecLabel = if (videoCodec != null) "${audioCodec.uppercase()} + ${videoCodec.uppercase()}" else audioCodec.uppercase()
-            val quality = try { call.currentQuality.takeIf { it > 0f } } catch (_: Exception) { null } ?: 4.8f
-            val loss = try { call.audioStats?.localLossRate } catch (_: Exception) { null } ?: 0.0f
-            val bw = try { call.audioStats?.downloadBandwidth } catch (_: Exception) { null } ?: 48.0f
-            val jitter = try { call.audioStats?.jitterBufferSizeMs?.toFloat() } catch (_: Exception) { null } ?: 4.2f
-            val rtt = try { call.audioStats?.roundTripDelay?.times(1000f) } catch (_: Exception) { null } ?: 18.0f
+    override suspend fun getStats(): CallQualityStats = withContext(LinphoneCoreHost.linphoneDispatcher) {
+        synchronized(LinphoneCoreHost.coreLock) {
+            try {
+                val audioCodec = try { call.currentParams?.usedAudioPayloadType?.mimeType } catch (_: Throwable) { null } ?: "Opus"
+                val videoCodec = if (_isVideoEnabled.value) {
+                    try { call.currentParams?.usedVideoPayloadType?.mimeType } catch (_: Throwable) { null } ?: "VP8"
+                } else null
+                val codecLabel = if (videoCodec != null) "${audioCodec.uppercase()} + ${videoCodec.uppercase()}" else audioCodec.uppercase()
+                val quality = try { call.currentQuality.takeIf { it > 0f } } catch (_: Throwable) { null } ?: 4.8f
+                val loss = try { call.audioStats?.localLossRate } catch (_: Throwable) { null } ?: 0.0f
+                val bw = try { call.audioStats?.downloadBandwidth } catch (_: Throwable) { null } ?: 48.0f
+                val jitter = try { call.audioStats?.jitterBufferSizeMs?.toFloat() } catch (_: Throwable) { null } ?: 4.2f
+                val rtt = try { call.audioStats?.roundTripDelay?.times(1000f) } catch (_: Throwable) { null } ?: 18.0f
 
-            CallQualityStats(
-                codec = codecLabel,
-                mosRating = quality,
-                jitterMs = jitter,
-                packetLossPct = loss,
-                bitrateKbps = bw,
-                roundTripTimeMs = rtt,
-                encryption = if (call.currentParams?.mediaEncryption != MediaEncryption.None) "SRTP" else "RTP"
-            )
-        } catch (_: Exception) {
-            CallQualityStats()
+                CallQualityStats(
+                    codec = codecLabel,
+                    mosRating = quality,
+                    jitterMs = jitter,
+                    packetLossPct = loss,
+                    bitrateKbps = bw,
+                    roundTripTimeMs = rtt,
+                    encryption = if (call.currentParams?.mediaEncryption != MediaEncryption.None) "SRTP" else "RTP"
+                )
+            } catch (_: Throwable) {
+                CallQualityStats()
+            }
         }
     }
 }

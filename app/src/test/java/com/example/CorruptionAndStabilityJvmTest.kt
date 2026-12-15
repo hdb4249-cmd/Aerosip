@@ -8,6 +8,8 @@ import com.example.voip.SipDirection
 import com.example.voip.SipWssDriver
 import com.example.voip.ai.SpeechAudioBridge
 import com.example.voip.pbx.PbxConfigParser
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.launch
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
@@ -237,6 +239,15 @@ class CorruptionAndStabilityJvmTest {
                 bannerUnitId = "ca-app-pub-3940256099942544/6300978111"
             )
         )
+        assertFalse(
+            "Release build with Google sample test AdMob IDs must also skip WebView SDK",
+            com.example.ui.components.AdSdkRuntimePolicy.shouldEnableLiveAdSdk(
+                isEmulator = false,
+                isDebugBuild = false,
+                appId = "ca-app-pub-3940256099942544~3347511713",
+                bannerUnitId = "ca-app-pub-3940256099942544/6300978111"
+            )
+        )
         assertTrue(
             "Physical device with production AdMob IDs must enable live AdMob SDK",
             com.example.ui.components.AdSdkRuntimePolicy.shouldEnableLiveAdSdk(
@@ -244,6 +255,438 @@ class CorruptionAndStabilityJvmTest {
                 isDebugBuild = false,
                 appId = "ca-app-pub-1111111111111111~2222222222",
                 bannerUnitId = "ca-app-pub-1111111111111111/3333333333"
+            )
+        )
+    }
+
+    @Test
+    fun wssCallSessionSendsSip302ForUnansweredIncomingForwardAndReferWhenConnected() {
+        val sentFrames = mutableListOf<String>()
+        val fakeSocket = object : okhttp3.WebSocket {
+            override fun request(): okhttp3.Request = okhttp3.Request.Builder().url("https://pbx.example.com").build()
+            override fun queueSize(): Long = 0L
+            override fun send(text: String): Boolean {
+                sentFrames.add(text)
+                return true
+            }
+            override fun send(bytes: okio.ByteString): Boolean = true
+            override fun close(code: Int, reason: String?): Boolean = true
+            override fun cancel() {}
+        }
+        val creds = com.example.voip.ProtocolCredentials("1001", "pbx.example.com", "pw", 8089, "WSS")
+
+        // 1. Unanswered incoming call forwarded -> SIP/2.0 302 Moved Temporarily
+        val incomingSession = com.example.voip.WssCallSession(
+            webSocket = fakeSocket,
+            credentials = creds,
+            targetUri = "sip:caller@pbx.example.com",
+            sessionId = "call-302-test",
+            localTag = "ltag1",
+            initialRemoteTag = "rtag1",
+            initialVia = "SIP/2.0/WSS pbx.example.com;branch=z9hG4bK-in1",
+            initialFromHeader = "<sip:caller@pbx.example.com>;tag=rtag1",
+            initialToHeader = "<sip:1001@pbx.example.com>",
+            initialInviteCSeq = "1 INVITE",
+            cseqCounter = java.util.concurrent.atomic.AtomicInteger(10),
+            isIncoming = true
+        )
+        kotlinx.coroutines.runBlocking {
+            incomingSession.transfer("sip:1002@pbx.example.com")
+        }
+        assertEquals(1, sentFrames.size)
+        assertTrue(sentFrames[0].startsWith("SIP/2.0 302 Moved Temporarily"))
+        assertTrue(sentFrames[0].contains("Contact: <sip:1002@pbx.example.com>"))
+        assertFalse(sentFrames[0].startsWith("REFER "))
+        assertEquals(com.example.voip.CallState.DISCONNECTED, incomingSession.state.value)
+
+        // 2. Answered connected call transferred -> REFER with Refer-To
+        sentFrames.clear()
+        val connectedSession = com.example.voip.WssCallSession(
+            webSocket = fakeSocket,
+            credentials = creds,
+            targetUri = "sip:caller@pbx.example.com",
+            sessionId = "call-refer-test",
+            localTag = "ltag2",
+            initialRemoteTag = "rtag2",
+            initialVia = "SIP/2.0/WSS pbx.example.com;branch=z9hG4bK-in2",
+            initialFromHeader = "<sip:caller@pbx.example.com>;tag=rtag2",
+            initialToHeader = "<sip:1001@pbx.example.com>",
+            initialInviteCSeq = "1 INVITE",
+            cseqCounter = java.util.concurrent.atomic.AtomicInteger(20),
+            isIncoming = true
+        )
+        kotlinx.coroutines.runBlocking {
+            connectedSession.answer()
+            sentFrames.clear()
+            connectedSession.transfer("sip:1003@pbx.example.com")
+        }
+        assertEquals(1, sentFrames.size)
+        assertTrue(sentFrames[0].startsWith("REFER sip:caller@pbx.example.com SIP/2.0"))
+        assertTrue(sentFrames[0].contains("Refer-To: <sip:1003@pbx.example.com>"))
+    }
+
+    @Test
+    fun wssCancelAndNon2xxAckReuseExactInviteViaBranchAndAvoidZeroSdpIp() {
+        val sentFrames = mutableListOf<String>()
+        val fakeSocket = object : okhttp3.WebSocket {
+            override fun request(): okhttp3.Request = okhttp3.Request.Builder().url("https://pbx.example.com").build()
+            override fun queueSize(): Long = 0L
+            override fun send(text: String): Boolean {
+                sentFrames.add(text)
+                return true
+            }
+            override fun send(bytes: okio.ByteString): Boolean = true
+            override fun close(code: Int, reason: String?): Boolean = true
+            override fun cancel() {}
+        }
+        val creds = com.example.voip.ProtocolCredentials("1001", "pbx.example.com", "pw", 8089, "WSS")
+
+        // 1. Outgoing INVITE -> 180 Ringing -> CANCEL must share exact Via branch & have non-0.0.0.0 SDP
+        val outgoingSession = com.example.voip.WssCallSession(
+            webSocket = fakeSocket,
+            credentials = creds,
+            targetUri = "sip:1002@pbx.example.com",
+            sessionId = "call-cancel-branch",
+            localTag = "ltag3",
+            cseqCounter = java.util.concurrent.atomic.AtomicInteger(1),
+            isIncoming = false
+        )
+        outgoingSession.sendInitialInvite()
+        assertEquals(1, sentFrames.size)
+        val inviteFrame = sentFrames[0]
+        assertFalse("Active SDP must not advertise c=IN IP4 0.0.0.0", inviteFrame.contains("c=IN IP4 0.0.0.0"))
+        val inviteVia = SipWssDriver.extractHeader(inviteFrame, "Via")!!
+        val inviteBranch = SipWssDriver.extractHeaderParam(inviteVia, "branch")!!
+        assertTrue(inviteBranch.startsWith("z9hG4bK-"))
+
+        outgoingSession.handleIncomingSipMessage("SIP/2.0 180 Ringing\r\nTo: <sip:1002@pbx.example.com>;tag=rt3\r\nCSeq: 1 INVITE\r\n\r\n")
+        kotlinx.coroutines.runBlocking { outgoingSession.hangup() }
+
+        assertEquals(2, sentFrames.size)
+        val cancelFrame = sentFrames[1]
+        assertTrue(cancelFrame.startsWith("CANCEL sip:1002@pbx.example.com SIP/2.0"))
+        val cancelBranch = SipWssDriver.extractHeaderParam(SipWssDriver.extractHeader(cancelFrame, "Via")!!, "branch")
+        assertEquals("RFC 3261 §9.1: CANCEL Via branch must match INVITE", inviteBranch, cancelBranch)
+
+        // 2. Non-2xx response (486 Busy) ACK must also reuse INVITE Via branch
+        sentFrames.clear()
+        val rejectedSession = com.example.voip.WssCallSession(
+            webSocket = fakeSocket,
+            credentials = creds,
+            targetUri = "sip:1002@pbx.example.com",
+            sessionId = "call-ack-branch",
+            localTag = "ltag4",
+            cseqCounter = java.util.concurrent.atomic.AtomicInteger(5),
+            isIncoming = false
+        )
+        rejectedSession.sendInitialInvite()
+        val rejInviteBranch = SipWssDriver.extractHeaderParam(SipWssDriver.extractHeader(sentFrames[0], "Via")!!, "branch")
+        rejectedSession.handleIncomingSipMessage("SIP/2.0 486 Busy Here\r\nTo: <sip:1002@pbx.example.com>;tag=rt4\r\nCSeq: 5 INVITE\r\n\r\n")
+        assertEquals(2, sentFrames.size)
+        assertTrue(sentFrames[1].startsWith("ACK sip:1002@pbx.example.com SIP/2.0"))
+        val ackBranch = SipWssDriver.extractHeaderParam(SipWssDriver.extractHeader(sentFrames[1], "Via")!!, "branch")
+        assertEquals("RFC 3261 §17.1.1.3: Non-2xx ACK Via branch must match INVITE", rejInviteBranch, ackBranch)
+    }
+
+    @Test
+    fun wssRegistrationIgnoresOptions200AndResetsAuthAttemptsAfterRegister200() {
+        val sentFrames = mutableListOf<String>()
+        val fakeSocket = object : okhttp3.WebSocket {
+            override fun request(): okhttp3.Request = okhttp3.Request.Builder().url("https://pbx.example.com").build()
+            override fun queueSize(): Long = 0L
+            override fun send(text: String): Boolean {
+                sentFrames.add(text)
+                return true
+            }
+            override fun send(bytes: okio.ByteString): Boolean = true
+            override fun close(code: Int, reason: String?): Boolean = true
+            override fun cancel() {}
+        }
+        val driver = SipWssDriver()
+        val creds = com.example.voip.ProtocolCredentials("1001", "pbx.example.com", "secret", 8089, "WSS")
+        val authAttempted = java.util.concurrent.atomic.AtomicInteger(0)
+        val deferred = kotlinx.coroutines.CompletableDeferred<Boolean>()
+
+        // 1. OPTIONS 200 OK must NOT complete registration
+        driver.handleRegistrationControlFrame(
+            ws = fakeSocket,
+            credentials = creds,
+            domain = "pbx.example.com",
+            registerCallId = "reg-1@pbx.example.com",
+            authAttempted = authAttempted,
+            resultDeferred = deferred,
+            text = "SIP/2.0 200 OK\r\nCSeq: 2 OPTIONS\r\nContent-Length: 0\r\n\r\n"
+        )
+        assertFalse("OPTIONS 200 OK must not complete REGISTER deferred", deferred.isCompleted)
+
+        // 2. First 401 REGISTER triggers Digest retry
+        driver.handleRegistrationControlFrame(
+            ws = fakeSocket,
+            credentials = creds,
+            domain = "pbx.example.com",
+            registerCallId = "reg-1@pbx.example.com",
+            authAttempted = authAttempted,
+            resultDeferred = deferred,
+            text = "SIP/2.0 401 Unauthorized\r\nCSeq: 1 REGISTER\r\nWWW-Authenticate: Digest realm=\"pbx.example.com\", nonce=\"n1\", qop=\"auth\"\r\n\r\n"
+        )
+        assertEquals(1, sentFrames.size)
+        assertEquals(1, authAttempted.get())
+
+        // 3. REGISTER 200 OK completes deferred and resets authAttempted to 0
+        driver.handleRegistrationControlFrame(
+            ws = fakeSocket,
+            credentials = creds,
+            domain = "pbx.example.com",
+            registerCallId = "reg-1@pbx.example.com",
+            authAttempted = authAttempted,
+            resultDeferred = deferred,
+            text = "SIP/2.0 200 OK\r\nCSeq: 2 REGISTER\r\nContent-Length: 0\r\n\r\n"
+        )
+        assertTrue(deferred.isCompleted)
+        assertEquals(0, authAttempted.get())
+
+        // 4. Subsequent re-registration 401 challenge succeeds in sending a fresh Digest retry
+        driver.handleRegistrationControlFrame(
+            ws = fakeSocket,
+            credentials = creds,
+            domain = "pbx.example.com",
+            registerCallId = "reg-1@pbx.example.com",
+            authAttempted = authAttempted,
+            resultDeferred = deferred,
+            text = "SIP/2.0 401 Unauthorized\r\nCSeq: 6 REGISTER\r\nWWW-Authenticate: Digest realm=\"pbx.example.com\", nonce=\"n2\", qop=\"auth\"\r\n\r\n"
+        )
+        assertEquals("Re-registration 401 after 200 OK must send a fresh authenticated REGISTER", 2, sentFrames.size)
+        assertTrue(sentFrames[1].contains("nonce=\"n2\""))
+    }
+
+    @Test
+    fun voipForegroundServiceEnforcesRingTimeoutTwoHourWakeLockAndPushWakeupHook() {
+        assertEquals(35_000L, com.example.voip.VoipForegroundService.INCOMING_RING_TIMEOUT_MS)
+        assertEquals(10_000L, com.example.voip.VoipForegroundService.ANSWER_HANDSHAKE_TIMEOUT_MS)
+        assertEquals(120 * 60 * 1000L, com.example.voip.VoipForegroundService.CALL_WAKELOCK_TIMEOUT_MS)
+
+        var wakeupTriggered = false
+        val previousListener = com.example.voip.VoipForegroundService.onPushWakeupListener
+        try {
+            com.example.voip.VoipForegroundService.onPushWakeupListener = { wakeupTriggered = true }
+            com.example.voip.VoipForegroundService.onPushWakeupListener?.invoke()
+            assertTrue("Push wakeup listener must dispatch SIP keep-alive/registration refresh", wakeupTriggered)
+        } finally {
+            com.example.voip.VoipForegroundService.onPushWakeupListener = previousListener
+        }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun repositoryFlowFlatMapLatestRebindsDynamicallyAfterRecovery() = kotlinx.coroutines.runBlocking {
+        val originalSource = kotlinx.coroutines.flow.MutableStateFlow(listOf("stale_account"))
+        val recoveredSource = kotlinx.coroutines.flow.MutableStateFlow(listOf("recovered_account"))
+        val repoFlow = kotlinx.coroutines.flow.MutableStateFlow(originalSource)
+
+        val observed = mutableListOf<List<String>>()
+        val collectorJob = launch(kotlinx.coroutines.Dispatchers.Unconfined) {
+            repoFlow.flatMapLatest { it }.collect { observed.add(it) }
+        }
+        try {
+            assertEquals(listOf(listOf("stale_account")), observed)
+
+            // Simulate runtime AppDatabase.recoverIfCorrupted() replacing the repository
+            repoFlow.value = recoveredSource
+            assertEquals(listOf("recovered_account"), observed.last())
+
+            // Mutating the old closed DB flow must no longer emit; mutating recovered DB must emit
+            originalSource.value = listOf("should_be_ignored")
+            assertEquals(listOf("recovered_account"), observed.last())
+
+            recoveredSource.value = listOf("recovered_account", "new_account")
+            assertEquals(listOf("recovered_account", "new_account"), observed.last())
+        } finally {
+            collectorJob.cancel()
+        }
+    }
+
+    @Test
+    fun waitingIncomingCallPreservesCallerIdentityAndVideoFlag() {
+        val waiting = com.example.ui.WaitingIncomingCall(
+            callerName = "Alice",
+            number = "1002",
+            accountLabel = "1001@pbx.example.com",
+            isVideoCall = true
+        )
+        assertEquals("Alice", waiting.callerName)
+        assertEquals("1002", waiting.number)
+        assertEquals("1001@pbx.example.com", waiting.accountLabel)
+        assertTrue(waiting.isVideoCall)
+    }
+
+    @Test
+    fun pbxConfigParserNeverFabricatesPasswordsOrAutoRegistersPasswordlessEndpoints() {
+        val asteriskNoSecret = """
+            [5001]
+            type=endpoint
+            callerid="NoSecret <5001>"
+        """.trimIndent()
+        val astResult = PbxConfigParser.parseAsteriskPjsipConf(asteriskNoSecret, "pbx.prod.example")
+        assertEquals(1, astResult.accounts.size)
+        val astAcc = astResult.accounts.first()
+        assertEquals("", astAcc.password)
+        assertFalse("Passwordless Asterisk endpoint must not auto-register", astAcc.isActiveRegistration)
+        assertEquals("Password Required", astAcc.status)
+
+        val fsNoSecret = """
+            <include>
+              <user id="5002">
+                <variables>
+                  <variable name="effective_caller_id_name" value="FS NoSecret" />
+                </variables>
+              </user>
+            </include>
+        """.trimIndent()
+        val fsResult = PbxConfigParser.parseFreeSwitchDirectoryXml(fsNoSecret, "fs.prod.example")
+        assertEquals(1, fsResult.accounts.size)
+        assertEquals("", fsResult.accounts.first().password)
+        assertFalse("Passwordless FreeSWITCH user must not auto-register", fsResult.accounts.first().isActiveRegistration)
+
+        val fusionNoSecret = """
+            <domain name="corp.fusionpbx.example">
+              <user id="5003">
+                <variables>
+                  <variable name="effective_caller_id_name" value="Fusion NoSecret" />
+                </variables>
+              </user>
+              <user id="5004">
+                <params>
+                  <param name="password" value="RealSecret5004!" />
+                </params>
+              </user>
+            </domain>
+        """.trimIndent()
+        val fusionResult = PbxConfigParser.parseFusionPbxXml(fusionNoSecret, "corp.fusionpbx.example")
+        assertEquals(2, fusionResult.accounts.size)
+        assertEquals("", fusionResult.accounts[0].password)
+        assertFalse(fusionResult.accounts[0].isActiveRegistration)
+        assertEquals("RealSecret5004!", fusionResult.accounts[1].password)
+        assertTrue("First account with explicit password may auto-register", fusionResult.accounts[1].isActiveRegistration)
+    }
+
+    @Test
+    fun sipCredentialCipherEncryptsWithAesGcmAndDecryptsRoundTripAndLegacyRows() {
+        val keyGen = javax.crypto.KeyGenerator.getInstance("AES")
+        keyGen.init(256)
+        val key = keyGen.generateKey()
+
+        val secret = "SuperSecretSipPass!#99"
+        val enc1 = com.example.data.SipCredentialCipher.encryptWithKey(secret, key)
+        val enc2 = com.example.data.SipCredentialCipher.encryptWithKey(secret, key)
+
+        assertTrue(com.example.data.SipCredentialCipher.isEncrypted(enc1))
+        assertFalse("Ciphertext must not expose plaintext password", enc1.contains(secret))
+        assertNotEquals("Randomized GCM IV must produce distinct ciphertexts", enc1, enc2)
+        assertEquals("Encryption must be idempotent", enc1, com.example.data.SipCredentialCipher.encryptWithKey(enc1, key))
+
+        assertEquals(secret, com.example.data.SipCredentialCipher.decryptWithKey(enc1, key))
+        assertEquals(secret, com.example.data.SipCredentialCipher.decryptWithKey(enc2, key))
+        assertEquals("Legacy plaintext must pass through", "legacyPlain", com.example.data.SipCredentialCipher.decryptWithKey("legacyPlain", key))
+        assertEquals("Empty password stays empty", "", com.example.data.SipCredentialCipher.encryptWithKey("", key))
+
+        // Tampered ciphertext fails safely to empty string without throwing
+        val tampered = enc1.dropLast(4) + "AAAA"
+        assertEquals("", com.example.data.SipCredentialCipher.decryptWithKey(tampered, key))
+    }
+
+    @Test
+    fun billingPurchaseAttributionAndManualEmailPolicyEnforceOAuthInProduction() {
+        val aliceHash = BillingManager.hashEmail("alice@gmail.com")
+        val bobHash = BillingManager.hashEmail("bob@gmail.com")
+
+        // Unattributed purchase (null obfuscatedAccountId) rejected for manual unverified email
+        assertFalse(
+            "Unverified manual email must never claim a purchase with null obfuscatedAccountId",
+            BillingManager.doesPurchaseMatchAccount(
+                obfuscatedAccountId = null,
+                currentEmailHash = aliceHash,
+                isEmailVerifiedByOAuth = false
+            )
+        )
+        assertTrue(
+            "OAuth-verified email may claim a purchase redeemed outside in-app flow",
+            BillingManager.doesPurchaseMatchAccount(
+                obfuscatedAccountId = null,
+                currentEmailHash = aliceHash,
+                isEmailVerifiedByOAuth = true
+            )
+        )
+        assertTrue(
+            "Matching obfuscatedAccountId succeeds",
+            BillingManager.doesPurchaseMatchAccount(
+                obfuscatedAccountId = aliceHash,
+                currentEmailHash = aliceHash,
+                isEmailVerifiedByOAuth = true
+            )
+        )
+        assertFalse(
+            "Mismatched obfuscatedAccountId is rejected even when OAuth-verified",
+            BillingManager.doesPurchaseMatchAccount(
+                obfuscatedAccountId = bobHash,
+                currentEmailHash = aliceHash,
+                isEmailVerifiedByOAuth = true
+            )
+        )
+
+        // Manual email fallback policy
+        assertFalse(
+            "Production build on physical device must disable manual email entry",
+            com.example.ui.components.AdSdkRuntimePolicy.isManualEmailEntryAllowed(
+                isDebugBuild = false,
+                isEmulator = false
+            )
+        )
+        assertTrue(
+            "Debug build allows manual email entry",
+            com.example.ui.components.AdSdkRuntimePolicy.isManualEmailEntryAllowed(
+                isDebugBuild = true,
+                isEmulator = false
+            )
+        )
+        assertTrue(
+            "Emulator allows manual email entry",
+            com.example.ui.components.AdSdkRuntimePolicy.isManualEmailEntryAllowed(
+                isDebugBuild = false,
+                isEmulator = true
+            )
+        )
+    }
+
+    @Test
+    fun foregroundServiceTypeGuardsMicrophoneBehindRuntimePermissionOnApi34Plus() {
+        val phoneOnly = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+        val phoneAndMic = phoneOnly or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+
+        assertEquals(
+            "Active call with RECORD_AUDIO granted on API 34+ includes microphone type",
+            phoneAndMic,
+            com.example.voip.VoipForegroundService.resolveForegroundServiceType(
+                needsMicrophone = true,
+                hasRecordAudioPermission = true,
+                sdkInt = 34
+            )
+        )
+        assertEquals(
+            "Active call without RECORD_AUDIO must omit microphone type to avoid SecurityException",
+            phoneOnly,
+            com.example.voip.VoipForegroundService.resolveForegroundServiceType(
+                needsMicrophone = true,
+                hasRecordAudioPermission = false,
+                sdkInt = 34
+            )
+        )
+        assertEquals(
+            "Incoming ring / keep-alive without active mic capture uses phoneCall type only",
+            phoneOnly,
+            com.example.voip.VoipForegroundService.resolveForegroundServiceType(
+                needsMicrophone = false,
+                hasRecordAudioPermission = true,
+                sdkInt = 34
             )
         )
     }

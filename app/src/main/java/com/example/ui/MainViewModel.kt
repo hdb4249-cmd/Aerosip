@@ -23,6 +23,7 @@ import com.example.voip.acd.AcdQueueManager
 import com.example.voip.acd.AgentStatus
 import com.example.voip.ai.SpeechAudioBridge
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
@@ -62,10 +63,22 @@ data class CallRecordingItem(
     val expiresInDays: Int? = 30
 )
 
+data class WaitingIncomingCall(
+    val callerName: String,
+    val number: String,
+    val accountLabel: String,
+    val isVideoCall: Boolean = false
+)
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val appDatabase = AppDatabase.getDatabase(application)
-    private val repository = SipAccountRepository(appDatabase.appDao(), appDatabase.callLogDao())
+    private val repositoryFlow = MutableStateFlow(
+        AppDatabase.getDatabase(application).let { db ->
+            SipAccountRepository(db.appDao(), db.callLogDao())
+        }
+    )
+    private val repository: SipAccountRepository
+        get() = repositoryFlow.value
     val settingsPrefs = SettingsPreferences(application)
     val billingManager = BillingManager(application)
 
@@ -114,14 +127,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var isProbingNetwork by mutableStateOf(false)
     var isProbingStun by mutableStateOf(false)
 
-    // --- Database State Observables ---
-    val accounts: StateFlow<List<SipAccount>> = repository.allAccounts
+    // --- Database State Observables (dynamically rebound if runtime corruption recovery swaps DB) ---
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val accounts: StateFlow<List<SipAccount>> = repositoryFlow
+        .flatMapLatest { it.allAccounts }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val contacts: StateFlow<List<Contact>> = repository.allContacts
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val contacts: StateFlow<List<Contact>> = repositoryFlow
+        .flatMapLatest { it.allContacts }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val callLogs: StateFlow<List<CallLog>> = repository.allCallLogs
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val callLogs: StateFlow<List<CallLog>> = repositoryFlow
+        .flatMapLatest { it.allCallLogs }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // --- Navigation & Shell State ---
@@ -140,12 +159,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // --- Dialer & Active Call State ---
     var dialInput by mutableStateOf("")
     var activeCall by mutableStateOf(ActiveCall())
+    var waitingIncomingCall by mutableStateOf<WaitingIncomingCall?>(null)
+    var heldCallLabel by mutableStateOf<String?>(null)
     val callStateMachine = CallStateMachine()
     private var callTimerJob: Job? = null
     private var activeCallJob: Job? = null
     private var videoStateJob: Job? = null
+    private var waitingCallJob: Job? = null
+    private var heldCallJob: Job? = null
     private var evaluationTickerJob: Job? = null
     private var activeCallSession: CallSession? = null
+    private var waitingCallSession: CallSession? = null
+    private var heldCallSession: CallSession? = null
+    private var heldCallSnapshot: ActiveCall? = null
+    @Volatile
+    private var pendingPushAutoAnswerUntilMs: Long = 0L
     private val activeDrivers = ConcurrentHashMap<Int, ProtocolDriver>()
     private val registeringAccountIds = ConcurrentHashMap.newKeySet<Int>()
 
@@ -378,6 +406,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 dispatchBackgroundKeepAlive()
             }
         }
+        VoipForegroundService.onPushWakeupListener = {
+            viewModelScope.launch(Dispatchers.IO) {
+                dispatchBackgroundKeepAlive()
+            }
+        }
 
         viewModelScope.launch { billingManager.isPremium.collect { isPremiumActive = it } }
         viewModelScope.launch { billingManager.googleEmail.collect { googleEmail = it } }
@@ -400,11 +433,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 InitialDataSeeder.seedIfEmpty(repository)
                 reconcileStaleRegistrations()
             } catch (_: android.database.sqlite.SQLiteException) {
-                // Self-heal if database corruption surfaces at runtime so it never persists
+                // Self-heal if database corruption surfaces at runtime and rebind all reactive flows
                 try {
                     val recoveredDb = AppDatabase.recoverIfCorrupted(getApplication())
                     val recoveredRepo = SipAccountRepository(recoveredDb.appDao(), recoveredDb.callLogDao())
+                    repositoryFlow.value = recoveredRepo
                     InitialDataSeeder.seedIfEmpty(recoveredRepo)
+                    reconcileStaleRegistrations()
                 } catch (_: Throwable) {}
             } catch (_: Throwable) {}
             purgeExpiredRecordings(notifyUser = false)
@@ -898,6 +933,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 activeDrivers[accountId] = driver
                             } else {
                                 val driverErr = (driver as? LinphoneProtocolDriver)?.lastErrorMessage.orEmpty()
+                                try {
+                                    driver.unregister()
+                                } catch (_: Throwable) {}
+                                activeDrivers.remove(accountId)
                                 throw IllegalStateException(
                                     driverErr.ifBlank { "${currentVersion.accountType} registration timed out via ${currentVersion.transport}." }
                                 )
@@ -905,7 +944,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         } catch (e: Exception) {
                             success = false
                             errorMsg = e.message ?: "SIP registration failed."
-                            activeDrivers.remove(accountId)
+                            activeDrivers.remove(accountId)?.let { stale ->
+                                try { stale.unregister() } catch (_: Throwable) {}
+                            }
                         }
 
                         withContext(Dispatchers.Main) {
@@ -940,10 +981,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         callerName: String,
         account: SipAccount
     ) {
+        val contactMatch = if (contactsSyncEnabled && remoteUri.isNotBlank()) {
+            contacts.value.firstOrNull { contact ->
+                val p = contact.phone.trim()
+                p.isNotBlank() && (remoteUri.contains(p, ignoreCase = true) || p.contains(remoteUri, ignoreCase = true))
+            }
+        } else null
+        val displayName = contactMatch?.name?.takeIf { it.isNotBlank() } ?: callerName.ifBlank { "Incoming Caller" }
+        val accountLabel = "${account.username}@${account.domain}"
+
         val hasActiveCall = activeCall.state == "Incoming" || activeCall.state == "Ringing" || activeCall.state == "Connected"
         if (hasActiveCall) {
+            if (callWaiting && activeCall.state == "Connected" && waitingCallSession == null) {
+                waitingCallSession = session
+                val waitingInfo = WaitingIncomingCall(
+                    callerName = displayName,
+                    number = remoteUri,
+                    accountLabel = accountLabel,
+                    isVideoCall = session.isVideoEnabled.value
+                )
+                waitingIncomingCall = waitingInfo
+                SipDiagnosticsLogger.logSystemEvent(
+                    "CALL_WAITING_INCOMING",
+                    "Incoming call waiting from $displayName ($remoteUri) while on active call"
+                )
+                waitingCallJob?.cancel()
+                waitingCallJob = viewModelScope.launch(Dispatchers.IO) {
+                    session.state.collect { state ->
+                        if (state == CallState.DISCONNECTED) {
+                            withContext(Dispatchers.Main) {
+                                if (waitingCallSession === session) {
+                                    waitingCallSession = null
+                                    waitingIncomingCall = null
+                                    waitingCallJob?.cancel()
+                                    waitingCallJob = null
+                                    viewModelScope.launch {
+                                        try {
+                                            repository.insertCallLog(
+                                                CallLog(
+                                                    phoneNumber = waitingInfo.number,
+                                                    contactName = waitingInfo.callerName,
+                                                    durationSeconds = 0,
+                                                    callType = "Missed",
+                                                    accountLabel = waitingInfo.accountLabel,
+                                                    sipUri = waitingInfo.number
+                                                )
+                                            )
+                                        } catch (_: Throwable) {}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                return
+            }
+
             val reason = if (callWaiting) {
-                "Logged busy/missed incoming call from $remoteUri while another session is active"
+                "Rejected extra incoming call from $remoteUri (primary not connected or call waiting slot already occupied)"
             } else {
                 "Rejected incoming call from $remoteUri (Call Waiting disabled)"
             }
@@ -959,10 +1054,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     repository.insertCallLog(
                         CallLog(
                             phoneNumber = remoteUri,
-                            contactName = callerName.ifBlank { remoteUri },
+                            contactName = displayName,
                             durationSeconds = 0,
                             callType = "Missed",
-                            accountLabel = "${account.username}@${account.domain}",
+                            accountLabel = accountLabel,
                             sipUri = remoteUri
                         )
                     )
@@ -979,24 +1074,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 transport = account.transport,
                 config = getCurrentDialplanConfig()
             )
-            SipDiagnosticsLogger.logSystemEvent("CALL_FORWARD", "Forwarding incoming call from $remoteUri -> $forwardUri")
+            SipDiagnosticsLogger.logSystemEvent("CALL_FORWARD", "Forwarding incoming call from $remoteUri -> $forwardUri via SIP 302")
             viewModelScope.launch(Dispatchers.IO) {
                 try {
                     session.transfer(forwardUri)
-                    session.hangup()
                 } catch (_: Exception) {}
             }
             return
         }
 
         activeCallSession = session
-        val contactMatch = if (contactsSyncEnabled && remoteUri.isNotBlank()) {
-            contacts.value.firstOrNull { contact ->
-                val p = contact.phone.trim()
-                p.isNotBlank() && (remoteUri.contains(p, ignoreCase = true) || p.contains(remoteUri, ignoreCase = true))
-            }
-        } else null
-        val displayName = contactMatch?.name?.takeIf { it.isNotBlank() } ?: callerName.ifBlank { "Incoming Caller" }
         val incomingVideo = session.isVideoEnabled.value
         callStateMachine.reset()
         callStateMachine.tryApply(CallLifecycleEvent.StartIncoming)
@@ -1070,7 +1157,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        if (autoAnswer) {
+        if (pendingPushAutoAnswerUntilMs > System.currentTimeMillis()) {
+            pendingPushAutoAnswerUntilMs = 0L
+            answerCall()
+        } else if (autoAnswer) {
             viewModelScope.launch {
                 delay(400)
                 if (activeCall.state == "Incoming") answerCall()
@@ -1398,6 +1488,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun answerCall() {
+        if (activeCall.state != "Incoming" && activeCallSession == null) {
+            // User tapped Answer on an FCM wakeup notification before the SIP INVITE arrived;
+            // auto-answer if the real INVITE lands within 8 seconds (otherwise VoipForegroundService's
+            // answer handshake timeout cleanly dismisses the notification).
+            pendingPushAutoAnswerUntilMs = System.currentTimeMillis() + 8_000L
+            viewModelScope.launch(Dispatchers.IO) {
+                dispatchBackgroundKeepAlive()
+            }
+            return
+        }
+        pendingPushAutoAnswerUntilMs = 0L
         if (activeCall.state == "Incoming") {
             CallAlertManager.stopAlert()
             ProximityManager.acquireProximityWakeLock(getApplication())
@@ -1566,6 +1667,229 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun acceptWaitingCall() {
+        val nextSession = waitingCallSession ?: return
+        val waiting = waitingIncomingCall ?: return
+
+        waitingCallJob?.cancel()
+        waitingCallJob = null
+        waitingCallSession = null
+        waitingIncomingCall = null
+
+        // If another secondary call was already held, hang it up before holding the current call
+        val previousHeldSession = heldCallSession
+        val previousHeldSnapshot = heldCallSnapshot
+        if (previousHeldSession != null) {
+            heldCallJob?.cancel()
+            heldCallJob = null
+            heldCallSession = null
+            heldCallSnapshot = null
+            heldCallLabel = null
+            viewModelScope.launch(Dispatchers.IO) {
+                try { previousHeldSession.hangup() } catch (_: Exception) {}
+            }
+            if (previousHeldSnapshot != null && previousHeldSnapshot.number.isNotBlank()) {
+                viewModelScope.launch {
+                    try {
+                        repository.insertCallLog(
+                            CallLog(
+                                phoneNumber = previousHeldSnapshot.number,
+                                contactName = previousHeldSnapshot.callerName,
+                                durationSeconds = previousHeldSnapshot.durationSeconds,
+                                callType = if (previousHeldSnapshot.isIncoming) "Incoming" else "Outgoing",
+                                accountLabel = previousHeldSnapshot.sipAccountName,
+                                sipUri = previousHeldSnapshot.number
+                            )
+                        )
+                    } catch (_: Throwable) {}
+                }
+            }
+        }
+
+        // Put the current active call on hold and store it in the secondary slot
+        val currentSession = activeCallSession
+        val currentSnapshot = activeCall.copy(isOnHold = true, isRecording = false)
+        if (currentSession != null && activeCall.state == "Connected") {
+            if (activeCall.isRecording) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    try { currentSession.stopRecording() } catch (_: Exception) {}
+                }
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                try { currentSession.setHold(true) } catch (_: Exception) {}
+            }
+            heldCallSession = currentSession
+            heldCallSnapshot = currentSnapshot
+            heldCallLabel = currentSnapshot.callerName.ifBlank { currentSnapshot.number }
+            observeHeldCallSession(currentSession, currentSnapshot)
+        }
+
+        // Promote and answer the waiting incoming call
+        activeCallSession = nextSession
+        callTimerJob?.cancel()
+        activeCallJob?.cancel()
+        videoStateJob?.cancel()
+        callQualityStats = CallQualityStats()
+        callStatsHistory = emptyList()
+
+        activeCall = ActiveCall(
+            state = "Connected",
+            number = waiting.number,
+            callerName = waiting.callerName,
+            sipAccountName = waiting.accountLabel,
+            isIncoming = true,
+            isVideoCall = waiting.isVideoCall,
+            isNativeVideoSession = nextSession.isNativeVideoSession,
+            isSpeakerphone = activeCall.isSpeakerphone || waiting.isVideoCall
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            try { nextSession.answer() } catch (_: Exception) {}
+        }
+        VoipForegroundService.startCallService(
+            context = getApplication(),
+            callerName = waiting.callerName.ifBlank { waiting.number },
+            callerNumber = waiting.number,
+            isVideo = waiting.isVideoCall
+        )
+        observeActiveSessionLifecycle(nextSession)
+        startCallTimer()
+    }
+
+    fun declineWaitingCall() {
+        val session = waitingCallSession ?: return
+        val waiting = waitingIncomingCall
+        waitingCallJob?.cancel()
+        waitingCallJob = null
+        waitingCallSession = null
+        waitingIncomingCall = null
+
+        SipDiagnosticsLogger.logSystemEvent(
+            "CALL_WAITING_DECLINED",
+            "Declined waiting call from ${waiting?.number ?: "unknown"}"
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            try { session.hangup() } catch (_: Exception) {}
+            if (waiting != null && waiting.number.isNotBlank()) {
+                try {
+                    repository.insertCallLog(
+                        CallLog(
+                            phoneNumber = waiting.number,
+                            contactName = waiting.callerName,
+                            durationSeconds = 0,
+                            callType = "Missed",
+                            accountLabel = waiting.accountLabel,
+                            sipUri = waiting.number
+                        )
+                    )
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    fun swapHeldCall() {
+        val nextActiveSession = heldCallSession ?: return
+        val nextActiveSnapshot = heldCallSnapshot ?: return
+        val currentSession = activeCallSession ?: return
+        if (activeCall.state != "Connected") return
+
+        val currentSnapshot = activeCall.copy(isOnHold = true, isRecording = false)
+        heldCallJob?.cancel()
+        heldCallJob = null
+        callTimerJob?.cancel()
+        activeCallJob?.cancel()
+        videoStateJob?.cancel()
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try { currentSession.setHold(true) } catch (_: Exception) {}
+            try { nextActiveSession.setHold(false) } catch (_: Exception) {}
+        }
+
+        heldCallSession = currentSession
+        heldCallSnapshot = currentSnapshot
+        heldCallLabel = currentSnapshot.callerName.ifBlank { currentSnapshot.number }
+        observeHeldCallSession(currentSession, currentSnapshot)
+
+        activeCallSession = nextActiveSession
+        activeCall = nextActiveSnapshot.copy(state = "Connected", isOnHold = false)
+        VoipForegroundService.startCallService(
+            context = getApplication(),
+            callerName = activeCall.callerName.ifBlank { activeCall.number },
+            callerNumber = activeCall.number,
+            isVideo = activeCall.isVideoCall
+        )
+        observeActiveSessionLifecycle(nextActiveSession)
+        startCallTimer()
+    }
+
+    private fun observeHeldCallSession(session: CallSession, snapshot: ActiveCall) {
+        heldCallJob?.cancel()
+        heldCallJob = viewModelScope.launch(Dispatchers.IO) {
+            session.state.collect { state ->
+                if (state == CallState.DISCONNECTED) {
+                    withContext(Dispatchers.Main) {
+                        if (heldCallSession === session) {
+                            heldCallSession = null
+                            heldCallSnapshot = null
+                            heldCallLabel = null
+                            heldCallJob?.cancel()
+                            heldCallJob = null
+                            if (snapshot.number.isNotBlank()) {
+                                viewModelScope.launch {
+                                    try {
+                                        repository.insertCallLog(
+                                            CallLog(
+                                                phoneNumber = snapshot.number,
+                                                contactName = snapshot.callerName,
+                                                durationSeconds = snapshot.durationSeconds,
+                                                callType = if (snapshot.isIncoming) "Incoming" else "Outgoing",
+                                                accountLabel = snapshot.sipAccountName,
+                                                sipUri = snapshot.number
+                                            )
+                                        )
+                                    } catch (_: Throwable) {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun observeActiveSessionLifecycle(session: CallSession) {
+        videoStateJob?.cancel()
+        videoStateJob = viewModelScope.launch(Dispatchers.Main) {
+            session.isVideoEnabled.collect { vidEnabled ->
+                if (activeCall.state != "Idle" && activeCall.state != "Ended") {
+                    activeCall = activeCall.copy(isVideoCall = vidEnabled)
+                }
+            }
+        }
+        activeCallJob?.cancel()
+        activeCallJob = viewModelScope.launch(Dispatchers.IO) {
+            session.state.collect { sessionState ->
+                withContext(Dispatchers.Main) {
+                    if (activeCallSession !== session) return@withContext
+                    when (sessionState) {
+                        CallState.RECONNECTING -> {
+                            callStateMachine.tryApply(CallLifecycleEvent.PeerConnectionInterrupted)
+                            activeCall = activeCall.copy(isReconnecting = true)
+                        }
+                        CallState.CONNECTED -> {
+                            if (activeCall.isReconnecting) {
+                                activeCall = activeCall.copy(isReconnecting = false)
+                            }
+                        }
+                        CallState.DISCONNECTED -> {
+                            handleCallTermination(isMissed = activeCall.state == "Incoming")
+                        }
+                        else -> {}
+                    }
+                }
+            }
+        }
+    }
+
     fun endCall() {
         CallAlertManager.stopAlert()
         ProximityManager.releaseProximityWakeLock()
@@ -1581,8 +1905,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (activeCall.state == "Idle" || activeCall.state == "Ended") return
         CallAlertManager.stopAlert()
         SpeechAudioBridge.stopAudioStreamTapping()
-        ProximityManager.releaseProximityWakeLock()
-        activeAudioRoute = "Earpiece"
         callTimerJob?.cancel()
         activeCallJob?.cancel()
         videoStateJob?.cancel()
@@ -1595,15 +1917,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         sessionToClose?.attachVideoRenderers(null, null)
-        callStateMachine.tryApply(
-            CallLifecycleEvent.End(if (isMissed) CallEndReason.CANCELLED else CallEndReason.LOCAL_HANGUP)
-        )
-        VoipForegroundService.stopCallService(getApplication())
-        AeroSipConnectionService.endCurrentConnection()
-        try {
-            val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            am.mode = AudioManager.MODE_NORMAL
-        } catch (_: Throwable) {}
 
         val duration = activeCall.durationSeconds
         val num = activeCall.number
@@ -1612,15 +1925,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val wasIncoming = activeCall.isIncoming
         val endedCallId = activeCall.id
 
-        activeCall = activeCall.copy(state = "Ended", isReconnecting = false, isRecording = false)
-        callStatsHistory = emptyList()
-        callQualityStats = CallQualityStats()
-        purgeExpiredRecordings(notifyUser = false)
-
-        if (AcdQueueManager.agent.value.status == AgentStatus.ON_CALL) {
-            AcdQueueManager.completeCall()
-        }
-
+        // Log the just-ended call regardless of whether a held line will auto-resume
         viewModelScope.launch {
             if (num.isNotBlank()) {
                 repository.insertCallLog(
@@ -1638,6 +1943,84 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 )
             }
+        }
+
+        // If a secondary call is waiting on hold, automatically resume it instead of dropping audio/service
+        val resumeHeldSession = heldCallSession
+        val resumeHeldSnapshot = heldCallSnapshot
+        if (resumeHeldSession != null && resumeHeldSnapshot != null) {
+            heldCallJob?.cancel()
+            heldCallJob = null
+            heldCallSession = null
+            heldCallSnapshot = null
+            heldCallLabel = null
+            activeCallSession = resumeHeldSession
+            activeCall = resumeHeldSnapshot.copy(state = "Connected", isOnHold = false)
+            viewModelScope.launch(Dispatchers.IO) {
+                try { resumeHeldSession.setHold(false) } catch (_: Exception) {}
+            }
+            VoipForegroundService.startCallService(
+                context = getApplication(),
+                callerName = activeCall.callerName.ifBlank { activeCall.number },
+                callerNumber = activeCall.number,
+                isVideo = activeCall.isVideoCall
+            )
+            observeActiveSessionLifecycle(resumeHeldSession)
+            startCallTimer()
+            return
+        }
+
+        // If an unanswered call-waiting caller is still ringing, promote it to primary Incoming state
+        val promoteWaitingSession = waitingCallSession
+        val promoteWaitingInfo = waitingIncomingCall
+        if (promoteWaitingSession != null && promoteWaitingInfo != null) {
+            waitingCallJob?.cancel()
+            waitingCallJob = null
+            waitingCallSession = null
+            waitingIncomingCall = null
+            activeCallSession = promoteWaitingSession
+            activeCall = ActiveCall(
+                state = "Incoming",
+                number = promoteWaitingInfo.number,
+                callerName = promoteWaitingInfo.callerName,
+                sipAccountName = promoteWaitingInfo.accountLabel,
+                isIncoming = true,
+                isVideoCall = promoteWaitingInfo.isVideoCall,
+                isNativeVideoSession = promoteWaitingSession.isNativeVideoSession
+            )
+            CallAlertManager.startIncomingCallAlert(getApplication())
+            VoipForegroundService.reportIncomingCall(
+                context = getApplication(),
+                callerName = promoteWaitingInfo.callerName,
+                callerNumber = promoteWaitingInfo.number,
+                isVideo = promoteWaitingInfo.isVideoCall
+            )
+            observeActiveSessionLifecycle(promoteWaitingSession)
+            return
+        }
+
+        ProximityManager.releaseProximityWakeLock()
+        activeAudioRoute = "Earpiece"
+        callStateMachine.tryApply(
+            CallLifecycleEvent.End(if (isMissed) CallEndReason.CANCELLED else CallEndReason.LOCAL_HANGUP)
+        )
+        VoipForegroundService.stopCallService(getApplication())
+        AeroSipConnectionService.endCurrentConnection()
+        try {
+            val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.mode = AudioManager.MODE_NORMAL
+        } catch (_: Throwable) {}
+
+        activeCall = activeCall.copy(state = "Ended", isReconnecting = false, isRecording = false)
+        callStatsHistory = emptyList()
+        callQualityStats = CallQualityStats()
+        purgeExpiredRecordings(notifyUser = false)
+
+        if (AcdQueueManager.agent.value.status == AgentStatus.ON_CALL) {
+            AcdQueueManager.completeCall()
+        }
+
+        viewModelScope.launch {
             delay(1000)
             if (activeCall.id == endedCallId) {
                 activeCall = ActiveCall()
@@ -1900,10 +2283,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         AeroSipTelecomBridge.unregisterListener(telecomEventListener)
         VoipForegroundService.onCallActionListener = null
         VoipForegroundService.onKeepAliveTickListener = null
+        VoipForegroundService.onPushWakeupListener = null
+        waitingCallJob?.cancel()
+        heldCallJob?.cancel()
+        val extraSessions = listOfNotNull(waitingCallSession, heldCallSession)
+        waitingCallSession = null
+        heldCallSession = null
         val driversToClose = activeDrivers.values.toList()
         activeDrivers.clear()
-        if (driversToClose.isNotEmpty()) {
+        if (driversToClose.isNotEmpty() || extraSessions.isNotEmpty()) {
             kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                extraSessions.forEach { session ->
+                    try { session.hangup() } catch (_: Exception) {}
+                }
                 driversToClose.forEach { driver ->
                     try { driver.unregister() } catch (_: Exception) {}
                 }

@@ -42,14 +42,4 @@ interface AppDao {
 
     @Query("DELETE FROM contacts WHERE id = :id")
     suspend fun deleteContactById(id: Int)
-
-    // --- Call Logs ---
-    @Query("SELECT * FROM call_logs ORDER BY timestamp DESC")
-    fun getAllCallLogsFlow(): Flow<List<CallLog>>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertCallLog(log: CallLog): Long
-
-    @Query("DELETE FROM call_logs")
-    suspend fun clearCallLogs()
 }

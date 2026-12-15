@@ -28,14 +28,29 @@ class AeroSipConnectionService : ConnectionService() {
         }
     }
 
+    private fun configureSelfManagedConnection(
+        connection: AeroSipConnection,
+        request: ConnectionRequest?
+    ) {
+        connection.connectionProperties = Connection.PROPERTY_SELF_MANAGED
+        connection.audioModeIsVoip = true
+        connection.connectionCapabilities =
+            Connection.CAPABILITY_HOLD or
+                Connection.CAPABILITY_SUPPORT_HOLD or
+                Connection.CAPABILITY_MUTE
+        request?.address?.let { addr ->
+            connection.setAddress(addr, TelecomManager.PRESENTATION_ALLOWED)
+        }
+    }
+
     override fun onCreateIncomingConnection(
         connectionManagerPhoneAccount: PhoneAccountHandle?,
         request: ConnectionRequest?
     ): Connection {
         Log.d("AeroSipConnectionService", "onCreateIncomingConnection")
         val connection = AeroSipConnection()
-        connection.connectionProperties = Connection.PROPERTY_SELF_MANAGED
-        connection.setInitializing()
+        configureSelfManagedConnection(connection, request)
+        connection.setRinging()
         currentConnection = connection
         return connection
     }
@@ -54,7 +69,7 @@ class AeroSipConnectionService : ConnectionService() {
     ): Connection {
         Log.d("AeroSipConnectionService", "onCreateOutgoingConnection")
         val connection = AeroSipConnection()
-        connection.connectionProperties = Connection.PROPERTY_SELF_MANAGED
+        configureSelfManagedConnection(connection, request)
         connection.setDialing()
         currentConnection = connection
         return connection

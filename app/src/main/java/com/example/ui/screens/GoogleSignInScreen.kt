@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.ui.MainViewModel
+import com.example.ui.components.AdSdkRuntimePolicy
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
@@ -50,6 +51,7 @@ fun GoogleSignInScreen(
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val allowManualEmailFallback = remember { AdSdkRuntimePolicy.isManualEmailEntryAllowed() }
     var showAccountSheet by remember { mutableStateOf(false) }
     var accountEmail by remember { mutableStateOf(viewModel.googleEmail ?: "") }
     var authHintMessage by remember { mutableStateOf<String?>(null) }
@@ -58,8 +60,9 @@ fun GoogleSignInScreen(
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
 
-    val completeGoogleSignIn: (String) -> Unit = { rawEmail ->
-        viewModel.billingManager.saveGoogleSignIn(rawEmail)
+    val completeGoogleSignIn: (String, Boolean) -> Unit = { rawEmail, verifiedByGoogleAuth ->
+        authHintMessage = null
+        viewModel.billingManager.saveGoogleSignIn(rawEmail, verifiedByGoogleAuth = verifiedByGoogleAuth)
         viewModel.billingManager.queryPurchasesAsync(notifyUserIfEmpty = true)
         viewModel.navigateBack()
         if (viewModel.currentScreen == "GoogleSignIn") {
@@ -75,14 +78,20 @@ fun GoogleSignInScreen(
             val account = task.getResult(ApiException::class.java)
             val email = account?.email
             if (!email.isNullOrBlank()) {
-                completeGoogleSignIn(email)
-            } else {
-                authHintMessage = "Enter your Google Play email below to link account licensing."
+                completeGoogleSignIn(email, true)
+            } else if (allowManualEmailFallback) {
+                authHintMessage = "Enter your Google Play email below (Debug/Emulator mode)."
                 showAccountSheet = true
+            } else {
+                authHintMessage = "Google Sign-In did not return a verified account email. Please try again or continue in Free Mode."
             }
         } catch (_: Throwable) {
-            authHintMessage = "Play Services picker unavailable here. Enter your Google email to link subscription validity."
-            showAccountSheet = true
+            if (allowManualEmailFallback) {
+                authHintMessage = "Play Services picker unavailable in Debug/Emulator environment. Enter a test email below."
+                showAccountSheet = true
+            } else {
+                authHintMessage = "Google Play Services Sign-In is required to verify your account and link subscriptions."
+            }
         }
     }
 
@@ -299,8 +308,26 @@ fun GoogleSignInScreen(
                     .padding(vertical = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                if (!authHintMessage.isNullOrBlank() && !showAccountSheet) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("google_signin_error_banner")
+                    ) {
+                        Text(
+                            text = authHintMessage!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
                 Button(
                     onClick = {
+                        authHintMessage = null
                         try {
                             val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
                                 .requestEmail()
@@ -308,7 +335,11 @@ fun GoogleSignInScreen(
                             val client = GoogleSignIn.getClient(context, gso)
                             googleSignInLauncher.launch(client.signInIntent)
                         } catch (_: Throwable) {
-                            showAccountSheet = true
+                            if (allowManualEmailFallback) {
+                                showAccountSheet = true
+                            } else {
+                                authHintMessage = "Google Play Services Sign-In is unavailable on this device. Continue in Free Mode or update Play Services."
+                            }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -351,18 +382,20 @@ fun GoogleSignInScreen(
                     }
                 }
 
-                TextButton(
-                    onClick = { showAccountSheet = true },
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .testTag("manual_google_email_button")
-                ) {
-                    Text(
-                        text = "Enter Google Play Email Manually",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
+                if (allowManualEmailFallback) {
+                    TextButton(
+                        onClick = { showAccountSheet = true },
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("manual_google_email_button")
+                    ) {
+                        Text(
+                            text = "Enter Google Play Email Manually (Debug/Emulator)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
                 }
 
                 Row(
@@ -449,7 +482,7 @@ fun GoogleSignInScreen(
             }
         }
 
-        if (showAccountSheet) {
+        if (showAccountSheet && allowManualEmailFallback) {
             val isValidEmail = remember(accountEmail) {
                 Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$").matches(accountEmail.trim())
             }
@@ -474,7 +507,7 @@ fun GoogleSignInScreen(
                         )
                         Text(
                             text = authHintMessage
-                                ?: "Use the same Google email from Google Play purchases to sync subscription validity & detect New vs. Returning status.",
+                                ?: "Debug/Emulator testing mode: manually entered emails cannot claim unattributed Play Store subscriptions without OAuth verification.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -505,7 +538,7 @@ fun GoogleSignInScreen(
                                 onClick = {
                                     if (isValidEmail) {
                                         showAccountSheet = false
-                                        completeGoogleSignIn(accountEmail)
+                                        completeGoogleSignIn(accountEmail, false)
                                     }
                                 },
                                 enabled = isValidEmail,

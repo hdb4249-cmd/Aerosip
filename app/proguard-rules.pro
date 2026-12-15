@@ -26,3 +26,13 @@
 # Android Telecom self-managed ConnectionService
 -keep class com.example.voip.AeroSipConnectionService { *; }
 -keep class com.example.voip.AeroSipConnection { *; }
+
+# Room entities & data models
+-keep class com.example.data.** { *; }
+
+# OkHttp / Okio optional runtime platform adapters
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**
+-dontwarn org.bouncycastle.**

@@ -90,6 +90,9 @@ class BillingManager(private val context: Context) : PurchasesUpdatedListener {
     private val _googleEmail = MutableStateFlow(safeGetString("google_email", null))
     val googleEmail: StateFlow<String?> = _googleEmail.asStateFlow()
 
+    private val _isEmailVerifiedByOAuth = MutableStateFlow(safeGetBoolean("google_email_oauth_verified", false))
+    val isEmailVerifiedByOAuth: StateFlow<Boolean> = _isEmailVerifiedByOAuth.asStateFlow()
+
     private val _isNewAccount = MutableStateFlow(false)
     val isNewAccount: StateFlow<Boolean> = _isNewAccount.asStateFlow()
 
@@ -140,6 +143,24 @@ class BillingManager(private val context: Context) : PurchasesUpdatedListener {
             SKU_MONTHLY -> "AeroSIP Pro Monthly"
             SKU_ANNUAL -> "AeroSIP Pro Annual"
             else -> "Free Ad-Supported Tier"
+        }
+
+        /**
+         * Verifies whether a Play Store [Purchase] belongs to the active signed-in email.
+         * Purchases that include an `obfuscatedAccountId` must strictly match the active email hash.
+         * Purchases redeemed outside in-app checkout (null/blank `obfuscatedAccountId`) are only
+         * attributed when the email was verified through Google Sign-In OAuth (never manual input).
+         */
+        fun doesPurchaseMatchAccount(
+            obfuscatedAccountId: String?,
+            currentEmailHash: String,
+            isEmailVerifiedByOAuth: Boolean
+        ): Boolean {
+            if (currentEmailHash.isBlank()) return false
+            if (!obfuscatedAccountId.isNullOrBlank()) {
+                return obfuscatedAccountId == currentEmailHash
+            }
+            return isEmailVerifiedByOAuth
         }
 
         /**
@@ -346,7 +367,11 @@ class BillingManager(private val context: Context) : PurchasesUpdatedListener {
         for (purchase in purchases) {
             if (purchase.purchaseState == Purchase.PurchaseState.PURCHASED) {
                 val obfuscatedId = purchase.accountIdentifiers?.obfuscatedAccountId
-                val belongsToEmail = obfuscatedId.isNullOrBlank() || obfuscatedId == currentHash
+                val belongsToEmail = doesPurchaseMatchAccount(
+                    obfuscatedAccountId = obfuscatedId,
+                    currentEmailHash = currentHash,
+                    isEmailVerifiedByOAuth = _isEmailVerifiedByOAuth.value
+                )
                 if (belongsToEmail) {
                     val sku = purchase.products.firstOrNull { it == SKU_MONTHLY || it == SKU_ANNUAL }
                     if (sku != null) {
@@ -508,7 +533,11 @@ class BillingManager(private val context: Context) : PurchasesUpdatedListener {
      * Signs in or switches Google account email, detects New vs Returning account,
      * and reloads subscription validity + remaining days linked to that email.
      */
-    fun saveGoogleSignIn(email: String?, nowMs: Long = System.currentTimeMillis()) {
+    fun saveGoogleSignIn(
+        email: String?,
+        nowMs: Long = System.currentTimeMillis(),
+        verifiedByGoogleAuth: Boolean = true
+    ) {
         val normalized = normalizeEmail(email)
         if (normalized.isNotBlank()) {
             val hash = hashEmail(normalized)
@@ -524,19 +553,25 @@ class BillingManager(private val context: Context) : PurchasesUpdatedListener {
             sharedPrefs.edit()
                 .putBoolean("is_guest_mode", false)
                 .putString("google_email", normalized)
+                .putBoolean("google_email_oauth_verified", verifiedByGoogleAuth)
                 .putStringSet("known_google_accounts", knownAccounts)
                 .putLong("first_seen_$hash", firstSeen)
                 .apply()
 
             _googleEmail.value = normalized
+            _isEmailVerifiedByOAuth.value = verifiedByGoogleAuth
             _isGuestMode.value = false
             _isNewAccount.value = isNew
             _accountFirstSeenMs.value = firstSeen
 
             loadPersistedEntitlementForEmail(normalized, nowMs)
         } else {
-            sharedPrefs.edit().remove("google_email").apply()
+            sharedPrefs.edit()
+                .remove("google_email")
+                .remove("google_email_oauth_verified")
+                .apply()
             _googleEmail.value = null
+            _isEmailVerifiedByOAuth.value = false
             _isNewAccount.value = false
             _accountFirstSeenMs.value = 0L
             _isPremium.value = false

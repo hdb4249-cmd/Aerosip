@@ -1,26 +1,43 @@
 package com.example.data
 
-import android.content.Context
 import kotlinx.coroutines.flow.Flow
-import java.util.UUID
+import kotlinx.coroutines.flow.map
 
 class SipAccountRepository(
     private val appDao: AppDao,
-    private val callLogDao: CallLogDao? = null
+    private val callLogDao: CallLogDao
 ) {
 
-    val allAccounts: Flow<List<SipAccount>> = appDao.getAllAccountsFlow()
+    private fun encryptAccount(account: SipAccount): SipAccount =
+        if (account.password.isEmpty() || SipCredentialCipher.isEncrypted(account.password)) {
+            account
+        } else {
+            account.copy(password = SipCredentialCipher.encrypt(account.password))
+        }
+
+    private fun decryptAccount(account: SipAccount): SipAccount =
+        if (SipCredentialCipher.isEncrypted(account.password)) {
+            account.copy(password = SipCredentialCipher.decrypt(account.password))
+        } else {
+            account
+        }
+
+    val allAccounts: Flow<List<SipAccount>> =
+        appDao.getAllAccountsFlow().map { list -> list.map(::decryptAccount) }
     val allContacts: Flow<List<Contact>> = appDao.getAllContactsFlow()
-    val allCallLogs: Flow<List<CallLog>> = callLogDao?.getAllCallLogs() ?: appDao.getAllCallLogsFlow()
+    val allCallLogs: Flow<List<CallLog>> = callLogDao.getAllCallLogs()
 
     fun getCallLogsByType(callType: String): Flow<List<CallLog>> =
-        callLogDao?.getCallLogsByType(callType) ?: appDao.getAllCallLogsFlow()
+        callLogDao.getCallLogsByType(callType)
 
-    suspend fun getAccountById(id: Int): SipAccount? = appDao.getAccountById(id)
+    suspend fun getAccountById(id: Int): SipAccount? =
+        appDao.getAccountById(id)?.let(::decryptAccount)
 
-    suspend fun insertAccount(account: SipAccount): Long = appDao.insertAccount(account)
+    suspend fun insertAccount(account: SipAccount): Long =
+        appDao.insertAccount(encryptAccount(account))
 
-    suspend fun updateAccount(account: SipAccount) = appDao.updateAccount(account)
+    suspend fun updateAccount(account: SipAccount) =
+        appDao.updateAccount(encryptAccount(account))
 
     suspend fun deleteAccount(account: SipAccount) = appDao.deleteAccount(account)
 
@@ -34,13 +51,11 @@ class SipAccountRepository(
     suspend fun deleteContactById(id: Int) = appDao.deleteContactById(id)
 
     // --- Call Log operations ---
-    suspend fun insertCallLog(log: CallLog): Long =
-        callLogDao?.insertCallLog(log) ?: appDao.insertCallLog(log)
+    suspend fun insertCallLog(log: CallLog): Long = callLogDao.insertCallLog(log)
 
     suspend fun deleteCallLogById(id: Int) {
-        callLogDao?.deleteCallLogById(id)
+        callLogDao.deleteCallLogById(id)
     }
 
-    suspend fun clearCallLogs() =
-        callLogDao?.clearAllCallLogs() ?: appDao.clearCallLogs()
+    suspend fun clearCallLogs() = callLogDao.clearAllCallLogs()
 }

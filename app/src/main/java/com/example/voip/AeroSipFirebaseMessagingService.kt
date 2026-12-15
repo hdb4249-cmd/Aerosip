@@ -38,13 +38,26 @@ class AeroSipFirebaseMessagingService : FirebaseMessagingService() {
             else -> "sip:$callerNumber@$domain"
         }
 
+        // Immediately wake active SIP drivers so the PBX delivers the pending SIP INVITE
+        SipDiagnosticsLogger.logSystemEvent(
+            "FCM_PUSH_WAKEUP",
+            "Waking SIP registration for incoming push call from $callerName ($targetUri)"
+        )
+        try {
+            val pushListener = VoipForegroundService.onPushWakeupListener
+                ?: VoipForegroundService.onKeepAliveTickListener
+            pushListener?.invoke()
+            LinphoneCoreHost.refreshActiveRegistersAsync()
+        } catch (_: Throwable) {}
+
         TelecomHelper.registerPhoneAccount(applicationContext)
         TelecomHelper.reportIncomingCall(applicationContext, targetUri)
         VoipForegroundService.reportIncomingCall(
             context = applicationContext,
             callerName = callerName,
             callerNumber = callerNumber,
-            isVideo = isVideo
+            isVideo = isVideo,
+            isPushTriggered = true
         )
     }
 }

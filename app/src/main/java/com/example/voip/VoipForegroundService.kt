@@ -1,5 +1,6 @@
 package com.example.voip
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.RingtoneManager
@@ -14,6 +16,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import kotlinx.coroutines.*
 import java.util.Locale
@@ -51,6 +54,28 @@ class VoipForegroundService : Service() {
         const val EXTRA_REGISTERED_COUNT = "extra_registered_count"
         const val EXTRA_ACCOUNT_NAME = "extra_account_name"
         const val EXTRA_IS_VIDEO = "extra_is_video"
+        const val EXTRA_IS_PUSH_TRIGGERED = "extra_is_push_triggered"
+
+        const val INCOMING_RING_TIMEOUT_MS = 35_000L
+        const val ANSWER_HANDSHAKE_TIMEOUT_MS = 10_000L
+        const val CALL_WAKELOCK_TIMEOUT_MS = 120 * 60 * 1000L
+
+        /**
+         * Resolves the Android 14+ (API 34+) compliant foreground service type bitmask.
+         * Only includes [ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE] during active voice/video
+         * calls when RECORD_AUDIO has already been granted, preventing SecurityException crashes.
+         */
+        internal fun resolveForegroundServiceType(
+            needsMicrophone: Boolean,
+            hasRecordAudioPermission: Boolean,
+            sdkInt: Int = Build.VERSION.SDK_INT
+        ): Int {
+            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+            if (needsMicrophone && hasRecordAudioPermission && sdkInt >= Build.VERSION_CODES.R) {
+                type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            }
+            return type
+        }
 
         @Volatile
         var isServiceActive: Boolean = false
@@ -61,6 +86,9 @@ class VoipForegroundService : Service() {
 
         // Dispatched every 25s while lines are registered to refresh SIP NAT bindings & WSS pings
         var onKeepAliveTickListener: (() -> Unit)? = null
+
+        // Dispatched when an FCM push arrives so active SIP drivers immediately refresh/receive the INVITE
+        var onPushWakeupListener: (() -> Unit)? = null
 
         private fun safeStartForegroundService(context: Context, intent: Intent) {
             try {
@@ -103,13 +131,15 @@ class VoipForegroundService : Service() {
             context: Context,
             callerName: String,
             callerNumber: String,
-            isVideo: Boolean = false
+            isVideo: Boolean = false,
+            isPushTriggered: Boolean = false
         ) {
             val intent = Intent(context, VoipForegroundService::class.java).apply {
                 action = ACTION_INCOMING_CALL
                 putExtra(EXTRA_CALLER_NAME, callerName)
                 putExtra(EXTRA_CALLER_NUMBER, callerNumber)
                 putExtra(EXTRA_IS_VIDEO, isVideo)
+                putExtra(EXTRA_IS_PUSH_TRIGGERED, isPushTriggered)
             }
             safeStartForegroundService(context, intent)
         }
@@ -155,8 +185,11 @@ class VoipForegroundService : Service() {
     private var isIncomingRinging: Boolean = false
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var keepAlivePingJob: Job? = null
+    private var incomingRingTimeoutJob: Job? = null
+    private var answerTimeoutJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -191,6 +224,7 @@ class VoipForegroundService : Service() {
             ACTION_INCOMING_CALL -> {
                 isIncomingRinging = true
                 isCallActive = false
+                cancelAnswerTimeout()
                 currentCallerName = intent.getStringExtra(EXTRA_CALLER_NAME) ?: "Incoming VoIP Call"
                 currentCallerNumber = intent.getStringExtra(EXTRA_CALLER_NUMBER) ?: ""
                 currentCallIsVideo = intent.getBooleanExtra(EXTRA_IS_VIDEO, false)
@@ -201,9 +235,12 @@ class VoipForegroundService : Service() {
                     isVideo = currentCallIsVideo
                 )
                 promoteToForeground(NOTIFICATION_ID_CALL, notification)
+                startIncomingRingTimeout()
             }
 
             ACTION_START_CALL -> {
+                cancelIncomingRingTimeout()
+                cancelAnswerTimeout()
                 isIncomingRinging = false
                 isCallActive = true
                 currentCallerName = intent.getStringExtra(EXTRA_CALLER_NAME) ?: "Active Call"
@@ -212,11 +249,15 @@ class VoipForegroundService : Service() {
                 acquireWakeLock()
                 val callPrefix = if (currentCallIsVideo) "HD Video Connected" else "Connected"
                 val notification = buildActiveCallNotification("$callPrefix (00:00)")
-                promoteToForeground(NOTIFICATION_ID_CALL, notification)
+                promoteToForeground(NOTIFICATION_ID_CALL, notification, needsMicrophone = true)
             }
 
             ACTION_UPDATE_CALL -> {
                 if (isCallActive) {
+                    cancelAnswerTimeout()
+                    if (wakeLock?.isHeld != true || wifiLock?.isHeld != true) {
+                        acquireWakeLock()
+                    }
                     val duration = intent.getIntExtra(EXTRA_CALL_DURATION, 0)
                     currentCallIsVideo = intent.getBooleanExtra(EXTRA_IS_VIDEO, currentCallIsVideo)
                     val label = if (currentCallIsVideo) "Video Call" else "In Call"
@@ -229,12 +270,15 @@ class VoipForegroundService : Service() {
             }
 
             ACTION_ANSWER_CALL -> {
+                cancelIncomingRingTimeout()
                 isIncomingRinging = false
                 isCallActive = true
+                acquireWakeLock()
                 val listener = onCallActionListener
                 listener?.invoke(ACTION_ANSWER_CALL)
                 val notification = buildActiveCallNotification("Answering...")
-                promoteToForeground(NOTIFICATION_ID_CALL, notification)
+                promoteToForeground(NOTIFICATION_ID_CALL, notification, needsMicrophone = true)
+                startAnswerHandshakeTimeout()
 
                 try {
                     val launchIntent = Intent(this, MainActivity::class.java).apply {
@@ -249,6 +293,8 @@ class VoipForegroundService : Service() {
             }
 
             ACTION_DECLINE_CALL -> {
+                cancelIncomingRingTimeout()
+                cancelAnswerTimeout()
                 isIncomingRinging = false
                 isCallActive = false
                 onCallActionListener?.invoke(ACTION_DECLINE_CALL)
@@ -256,6 +302,8 @@ class VoipForegroundService : Service() {
             }
 
             ACTION_END_CALL -> {
+                cancelIncomingRingTimeout()
+                cancelAnswerTimeout()
                 val hadCall = isCallActive || isIncomingRinging
                 isIncomingRinging = false
                 isCallActive = false
@@ -268,6 +316,8 @@ class VoipForegroundService : Service() {
 
             ACTION_STOP_CALL_SERVICE -> {
                 // Internal teardown triggered by MainViewModel.handleCallTermination — never re-emit user hangup callbacks
+                cancelIncomingRingTimeout()
+                cancelAnswerTimeout()
                 isIncomingRinging = false
                 isCallActive = false
                 handleCallEnded()
@@ -287,7 +337,55 @@ class VoipForegroundService : Service() {
         return START_STICKY
     }
 
+    private fun startIncomingRingTimeout(timeoutMs: Long = INCOMING_RING_TIMEOUT_MS) {
+        incomingRingTimeoutJob?.cancel()
+        incomingRingTimeoutJob = serviceScope.launch {
+            delay(timeoutMs)
+            if (isIncomingRinging && !isCallActive) {
+                isIncomingRinging = false
+                SipDiagnosticsLogger.logSystemEvent(
+                    "INCOMING_TIMEOUT",
+                    "Incoming call alert timed out after ${timeoutMs / 1000}s without SIP connection — cleaning up notification and locks"
+                )
+                withContext(Dispatchers.Main) {
+                    AeroSipTelecomBridge.notifyDisconnect()
+                    handleCallEnded()
+                }
+            }
+        }
+    }
+
+    private fun cancelIncomingRingTimeout() {
+        incomingRingTimeoutJob?.cancel()
+        incomingRingTimeoutJob = null
+    }
+
+    private fun startAnswerHandshakeTimeout(timeoutMs: Long = ANSWER_HANDSHAKE_TIMEOUT_MS) {
+        answerTimeoutJob?.cancel()
+        answerTimeoutJob = serviceScope.launch {
+            delay(timeoutMs)
+            if (isCallActive) {
+                isCallActive = false
+                SipDiagnosticsLogger.logSystemEvent(
+                    "ANSWER_TIMEOUT",
+                    "No active SIP session confirmed within ${timeoutMs / 1000}s of Answer — clearing stale notification"
+                )
+                withContext(Dispatchers.Main) {
+                    AeroSipTelecomBridge.notifyDisconnect()
+                    handleCallEnded()
+                }
+            }
+        }
+    }
+
+    private fun cancelAnswerTimeout() {
+        answerTimeoutJob?.cancel()
+        answerTimeoutJob = null
+    }
+
     private fun handleCallEnded() {
+        cancelIncomingRingTimeout()
+        cancelAnswerTimeout()
         releaseWakeLock()
         try {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -313,16 +411,38 @@ class VoipForegroundService : Service() {
         promoteToForeground(NOTIFICATION_ID_KEEPALIVE, notification)
     }
 
-    private fun promoteToForeground(id: Int, notification: Notification) {
+    private fun promoteToForeground(
+        id: Int,
+        notification: Notification,
+        needsMicrophone: Boolean = false
+    ) {
+        val hasMicPermission = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        val serviceType = resolveForegroundServiceType(
+            needsMicrophone = needsMicrophone,
+            hasRecordAudioPermission = hasMicPermission
+        )
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    id,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
-                )
+                startForeground(id, notification, serviceType)
             } else {
                 startForeground(id, notification)
+            }
+        } catch (_: SecurityException) {
+            // Fall back to phoneCall-only or plain notification if runtime mic/call permission is missing on API 34+
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL)
+                } else {
+                    startForeground(id, notification)
+                }
+            } catch (_: Throwable) {
+                try {
+                    val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    manager.notify(id, notification)
+                } catch (_: Throwable) {}
             }
         } catch (_: Throwable) {
             try {
@@ -468,7 +588,27 @@ class VoipForegroundService : Service() {
                     setReferenceCounted(false)
                 }
             }
-            wakeLock?.acquire(10 * 60 * 1000L)
+            if (wakeLock?.isHeld != true) {
+                wakeLock?.acquire(CALL_WAKELOCK_TIMEOUT_MS)
+            }
+        } catch (_: Throwable) {}
+
+        try {
+            if (wifiLock == null) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
+                val lockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm?.createWifiLock(lockMode, "AeroSIP:VoipWifiLock")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wifiLock?.isHeld != true) {
+                wifiLock?.acquire()
+            }
         } catch (_: Throwable) {}
     }
 
@@ -476,6 +616,11 @@ class VoipForegroundService : Service() {
         try {
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
+            }
+        } catch (_: Throwable) {}
+        try {
+            if (wifiLock?.isHeld == true) {
+                wifiLock?.release()
             }
         } catch (_: Throwable) {}
     }
@@ -535,8 +680,11 @@ class VoipForegroundService : Service() {
     override fun onDestroy() {
         isServiceActive = false
         stopPeriodicKeepAlivePing()
+        cancelIncomingRingTimeout()
+        cancelAnswerTimeout()
         releaseWakeLock()
         wakeLock = null
+        wifiLock = null
         stopForegroundSafely()
         serviceScope.cancel()
         super.onDestroy()

@@ -98,7 +98,9 @@ object PbxConfigParser {
                 ?: endpointName.takeIf { it.isNotBlank() }
                 ?: callerIdExt
                 ?: "1001"
-            val password = authProps["password"] ?: authProps["secret"] ?: "Pass$username!"
+            val password = (authProps["password"] ?: authProps["secret"]).orEmpty().trim()
+            val hasPassword = password.isNotBlank()
+            val hasExistingActive = accounts.any { it.isActiveRegistration }
 
             val transportRef = epProps["transport"].orEmpty()
             val transportSection = transports[transportRef] ?: emptyMap()
@@ -132,9 +134,9 @@ object PbxConfigParser {
                     port = port,
                     transport = normalizedTransport,
                     displayName = callerId,
-                    status = "Ready to Register",
+                    status = if (hasPassword) "Ready to Register" else "Password Required",
                     isPrimary = accounts.size < 3,
-                    isActiveRegistration = accounts.isEmpty(),
+                    isActiveRegistration = !hasExistingActive && hasPassword,
                     accountType = resolvedAccountType
                 )
             )
@@ -160,7 +162,7 @@ object PbxConfigParser {
             val extId = match.groupValues[1]
             val userBody = match.groupValues[2]
 
-            var password = "Pass$extId!"
+            var password = ""
             var effectiveCallerId = "FreeSWITCH $extId"
             var transport = "UDP"
             var port = "5060"
@@ -169,7 +171,7 @@ object PbxConfigParser {
                 val pName = pMatch.groupValues[1].lowercase()
                 val pVal = pMatch.groupValues[2]
                 when (pName) {
-                    "password", "a1-hash" -> password = pVal
+                    "password", "a1-hash" -> password = pVal.trim()
                     "sip-port" -> port = pVal.filter { it.isDigit() }.ifBlank { port }
                 }
             }
@@ -191,6 +193,8 @@ object PbxConfigParser {
                 }
             }
 
+            val hasPassword = password.isNotBlank()
+            val hasExistingActive = accounts.any { it.isActiveRegistration }
             accounts.add(
                 SipAccount(
                     name = effectiveCallerId,
@@ -200,9 +204,9 @@ object PbxConfigParser {
                     port = port,
                     transport = transport,
                     displayName = effectiveCallerId,
-                    status = "Ready to Register",
+                    status = if (hasPassword) "Ready to Register" else "Password Required",
                     isPrimary = accounts.size < 3,
-                    isActiveRegistration = accounts.isEmpty(),
+                    isActiveRegistration = !hasExistingActive && hasPassword,
                     accountType = if (transport == "TLS") "SIP (TLS)" else if (transport == "WSS") "WSS (WebRTC/SIP-over-WS)" else "SIP"
                 )
             )
@@ -236,7 +240,7 @@ object PbxConfigParser {
             val extId = match.groupValues[1]
             val userBody = match.groupValues[2]
 
-            var password = "FusionPass$extId!"
+            var password = ""
             var effectiveCallerId = "FusionPBX Ext $extId"
             var transport = "TLS"
             var port = "5061"
@@ -245,7 +249,7 @@ object PbxConfigParser {
                 val pName = pMatch.groupValues[1].lowercase()
                 val pVal = pMatch.groupValues[2]
                 when (pName) {
-                    "password" -> password = pVal
+                    "password" -> password = pVal.trim()
                     "sip-port" -> port = pVal.filter { it.isDigit() }.ifBlank { port }
                 }
             }
@@ -271,6 +275,8 @@ object PbxConfigParser {
                 }
             }
 
+            val hasPassword = password.isNotBlank()
+            val hasExistingActive = accounts.any { it.isActiveRegistration }
             accounts.add(
                 SipAccount(
                     name = effectiveCallerId,
@@ -280,9 +286,9 @@ object PbxConfigParser {
                     port = port,
                     transport = transport,
                     displayName = "$effectiveCallerId ($domainName)",
-                    status = "Ready to Register",
+                    status = if (hasPassword) "Ready to Register" else "Password Required",
                     isPrimary = accounts.size < 3,
-                    isActiveRegistration = accounts.isEmpty(),
+                    isActiveRegistration = !hasExistingActive && hasPassword,
                     accountType = if (transport == "TLS") "SIP (TLS)" else if (transport == "WSS") "WSS (WebRTC/SIP-over-WS)" else "SIP"
                 )
             )

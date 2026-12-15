@@ -200,15 +200,17 @@ fun PbxImportDialog(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    val hasPassword = acc.password.isNotBlank()
+                                    val badgeColor = if (hasPassword) Color(0xFF10B981) else Color(0xFFF59E0B)
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
-                                        color = Color(0xFF10B981).copy(alpha = 0.15f)
+                                        color = badgeColor.copy(alpha = 0.15f)
                                     ) {
                                         Text(
-                                            text = "Valid",
+                                            text = if (hasPassword) "Valid" else "Password Req.",
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                color = Color(0xFF10B981),
+                                                color = badgeColor,
                                                 fontWeight = FontWeight.Bold
                                             )
                                         )

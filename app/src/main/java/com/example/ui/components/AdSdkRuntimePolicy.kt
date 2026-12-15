@@ -133,7 +133,7 @@ object AdSdkRuntimePolicy {
         val normalizedAppId = appId?.trim().orEmpty()
         val normalizedBannerId = bannerUnitId?.trim().orEmpty()
         if (normalizedAppId.isEmpty() || normalizedBannerId.isEmpty()) return false
-        if (isDebugBuild && (isSampleAdId(normalizedAppId) || isSampleAdId(normalizedBannerId))) {
+        if (isSampleAdId(normalizedAppId) || isSampleAdId(normalizedBannerId)) {
             return false
         }
         return true
@@ -149,4 +149,13 @@ object AdSdkRuntimePolicy {
             bannerUnitId = bannerId
         )
     }
+
+    /**
+     * Manual unauthenticated Google email entry is restricted strictly to debug or emulator
+     * environments. Production builds on physical devices require verified Google Sign-In.
+     */
+    fun isManualEmailEntryAllowed(
+        isDebugBuild: Boolean = BuildConfig.DEBUG,
+        isEmulator: Boolean = isRunningOnEmulator()
+    ): Boolean = isDebugBuild || isEmulator
 }
