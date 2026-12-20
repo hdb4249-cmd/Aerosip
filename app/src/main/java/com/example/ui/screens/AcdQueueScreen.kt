@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import androidx.activity.compose.BackHandler
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.MainViewModel
+import com.example.ui.theme.emeraldAccentColor
 import com.example.voip.acd.*
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -235,7 +236,7 @@ fun AcdQueueScreen(
                                     .testTag("agent_ready_button"),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isWrapUp) Color(0xFF8B5CF6) else MaterialTheme.colorScheme.surfaceVariant,
+                                    containerColor = if (isWrapUp) Color(0xFF6D28D9) else MaterialTheme.colorScheme.surfaceVariant,
                                     contentColor = if (isWrapUp) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                                 ),
                                 shape = RoundedCornerShape(10.dp)
@@ -425,7 +426,7 @@ fun AcdQueueScreen(
                                 Text(
                                     text = "Wait time: ${caller.waitTimeSeconds}s",
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        color = if (caller.waitTimeSeconds > 30) Color(0xFFEF4444) else Color(0xFF10B981),
+                                        color = if (caller.waitTimeSeconds > 30) Color(0xFFDC2626) else emeraldAccentColor(),
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 )

@@ -714,9 +714,9 @@ Java_com_example_voip_BaresipNativeBridge_nativeSetTlsVerify(
             cfg->sip.verify_server = enable;
             cfg->sip.verify_client = false;
         }
-        if (!enable && uag_tls()) {
-            tls_disable_verify_server(uag_tls());
-        }
+        /* Do not call one-way tls_disable_verify_server(uag_tls()) because toggling
+         * verify back ON cannot re-enable it on a live TLS/WSS context. BaresipCoreHost
+         * restarts the engine when idle so both uag_tls() and wss_tls reflect this flag. */
     }
     re_thread_leave();
 }
@@ -907,7 +907,7 @@ Java_com_example_voip_BaresipNativeBridge_nativeHangupCall(JNIEnv *env, jclass c
 
     re_thread_enter();
     struct call *call = (struct call *)(uintptr_t)callPtr;
-    if (atomic_load(&g_engine_running) && is_call_alive(call)) {
+    if (atomic_load(&g_engine_running) && is_call_alive(call) && call_state(call) != CALL_STATE_TERMINATED) {
         call_hangup(call, 0, NULL);
     }
     re_thread_leave();
@@ -976,14 +976,30 @@ Java_com_example_voip_BaresipNativeBridge_nativeTransferCall(
     struct call *call = (struct call *)(uintptr_t)callPtr;
     if (atomic_load(&g_engine_running) && is_call_alive(call)) {
         enum call_state st = call_state(call);
-        if (st == CALL_STATE_INCOMING || st == CALL_STATE_EARLY) {
-            /* RFC 3261 302 Moved Temporarily for unanswered incoming call forwarding */
-            char extra_hdr[512];
-            snprintf(extra_hdr, sizeof(extra_hdr), "Contact: <%s>\r\n", target);
-            call_hangupf(call, 302, "Moved Temporarily", "%s", extra_hdr);
-        } else {
-            /* RFC 3515 REFER blind transfer for established calls */
-            call_transfer(call, target);
+        if (st == CALL_STATE_TERMINATED) {
+            re_thread_leave();
+            (*env)->ReleaseStringUTFChars(env, jTargetUri, target);
+            return;
+        }
+        char clean_target[512];
+        size_t out_idx = 0;
+        for (size_t i = 0; target[i] != '\0' && out_idx + 1 < sizeof(clean_target); i++) {
+            if (target[i] == '\r' || target[i] == '\n') continue;
+            clean_target[out_idx++] = target[i];
+        }
+        clean_target[out_idx] = '\0';
+        if (clean_target[0] != '\0') {
+            if (st == CALL_STATE_INCOMING || st == CALL_STATE_EARLY) {
+                /* RFC 3261 302 Moved Temporarily via ua_hangupf so Baresip emits
+                 * BEVENT_CALL_CLOSED and cleans up call state properly. */
+                struct ua *owner_ua = call_get_ua(call);
+                if (owner_ua) {
+                    ua_hangupf(owner_ua, call, 302, "Moved Temporarily", "Contact: <%s>\r\n", clean_target);
+                }
+            } else {
+                /* RFC 3515 REFER blind transfer for established calls */
+                call_transfer(call, clean_target);
+            }
         }
     }
     re_thread_leave();
@@ -1039,10 +1055,11 @@ Java_com_example_voip_BaresipNativeBridge_nativeGetCallStats(JNIEnv *env, jclass
                     loss_pct = (100.0 * (double)rtcp->rx.lost) / (double)total;
                 }
             }
-            float mos = rtcp
+            bool has_rtcp = rtcp && (rtcp->rx.sent > 0 || rtcp->tx.sent > 0);
+            float mos = has_rtcp
                 ? (float)(4.5 - (loss_pct * 0.1) - (jitter_ms > 30.0 ? 0.3 : 0.0))
                 : 0.0f;
-            if (rtcp) {
+            if (has_rtcp) {
                 if (mos < 1.0f) mos = 1.0f;
                 if (mos > 4.9f) mos = 4.9f;
             }

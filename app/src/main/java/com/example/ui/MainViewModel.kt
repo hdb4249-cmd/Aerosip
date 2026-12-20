@@ -280,7 +280,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var _verifyTlsCertificates by mutableStateOf(settingsPrefs.verifyTlsCertificates)
     var verifyTlsCertificates: Boolean
         get() = _verifyTlsCertificates
-        set(value) { _verifyTlsCertificates = value; settingsPrefs.verifyTlsCertificates = value }
+        set(value) {
+            if (_verifyTlsCertificates == value) return
+            _verifyTlsCertificates = value
+            settingsPrefs.verifyTlsCertificates = value
+            if (activeCall.state == "Idle" || activeCall.state == "Ended") {
+                val activeIds = activeDrivers.keys.toList()
+                com.example.voip.BaresipCoreHost.restartForTlsVerifyIfIdleAsync(value) {
+                    viewModelScope.launch(Dispatchers.Main) {
+                        activeIds.forEach { id -> toggleAccountRegistration(id, true) }
+                    }
+                }
+            }
+        }
 
     private var _dialplanCountryCode by mutableStateOf(settingsPrefs.dialplanCountryCode)
     var dialplanCountryCode: String

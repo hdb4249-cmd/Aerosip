@@ -55,6 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.MainViewModel
 import com.example.ui.components.CallDiagnosticsChartOverlay
 import com.example.ui.theme.AeroMonoFontFamily
+import com.example.ui.theme.emeraldAccentColor
 import com.example.voip.ai.SpeechAudioBridge
 import java.util.Locale
 
@@ -228,7 +229,7 @@ fun CallOverlayScreen(
                                         .defaultMinSize(minHeight = 48.dp)
                                         .testTag("call_waiting_answer_button"),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = Color(0xFF10B981),
+                                        containerColor = Color(0xFF047857),
                                         contentColor = Color.White
                                     ),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
@@ -505,7 +506,7 @@ fun CallOverlayScreen(
                                                         .clickable { SpeechAudioBridge.interruptCurrentSpeech() }
                                                         .padding(horizontal = 8.dp, vertical = 6.dp)
                                                 )
-                                                Text("Live Stream", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, color = Color(0xFF10B981)))
+                                                Text("Live Stream", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, color = emeraldAccentColor()))
                                             }
                                         }
                                         Spacer(modifier = Modifier.height(4.dp))
@@ -615,7 +616,7 @@ fun CallOverlayScreen(
                                 modifier = Modifier
                                     .size(64.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF10B981))
+                                    .background(Color(0xFF047857))
                                     .testTag("answer_call_button")
                             ) {
                                 Icon(
@@ -630,7 +631,7 @@ fun CallOverlayScreen(
                                 text = if (call.isVideoCall) "Answer Video" else "Answer",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF10B981)
+                                color = emeraldAccentColor()
                             )
                         }
 

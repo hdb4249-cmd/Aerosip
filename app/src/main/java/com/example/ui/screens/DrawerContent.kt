@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.MainViewModel
+import com.example.ui.theme.emeraldAccentColor
 
 @Composable
 fun DrawerContent(
@@ -414,11 +415,12 @@ fun DrawerMenuItem(
             )
 
             if (badgeText != null) {
+                val badgeGreen = emeraldAccentColor()
                 Spacer(modifier = Modifier.width(8.dp))
                 Box(
                     modifier = Modifier
                         .background(
-                            if (badgeText == "Active" || badgeText == "Pro") Color(0xFF4CAF50).copy(alpha = 0.15f)
+                            if (badgeText == "Active" || badgeText == "Pro") badgeGreen.copy(alpha = 0.14f)
                             else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
                             shape = RoundedCornerShape(6.dp)
                         )
@@ -429,7 +431,7 @@ fun DrawerMenuItem(
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
-                        color = if (badgeText == "Active" || badgeText == "Pro") Color(0xFF10B981) else MaterialTheme.colorScheme.primary
+                        color = if (badgeText == "Active" || badgeText == "Pro") badgeGreen else MaterialTheme.colorScheme.primary
                     )
                 }
             }

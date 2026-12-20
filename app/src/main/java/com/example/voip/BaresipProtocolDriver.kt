@@ -34,6 +34,9 @@ internal object BaresipCoreHost {
     @Volatile
     private var lastActiveTransport: String = "UDP"
 
+    @Volatile
+    private var activeVerifyTls: Boolean = true
+
     private val activeDrivers = LinkedHashSet<BaresipProtocolDriver>()
     private val driverByUaPtr = HashMap<Long, BaresipProtocolDriver>()
     private val driverByIdentityUri = HashMap<String, BaresipProtocolDriver>()
@@ -54,10 +57,21 @@ internal object BaresipCoreHost {
         lastActiveTransport = transport
         if (!BaresipNativeBridge.isNativeLibraryLoaded) return false
         if (engineInitialized) {
-            try {
-                BaresipNativeBridge.nativeSetTlsVerify(verifyTls)
-            } catch (_: Throwable) {}
-            return true
+            if (activeVerifyTls != verifyTls && sessionByCallPtr.isEmpty()) {
+                try {
+                    BaresipNativeBridge.nativeShutdown()
+                } catch (_: Throwable) {}
+                engineInitialized = false
+                driverByUaPtr.clear()
+                driverByIdentityUri.clear()
+                sessionByCallPtr.clear()
+            } else {
+                try {
+                    BaresipNativeBridge.nativeSetTlsVerify(verifyTls)
+                } catch (_: Throwable) {}
+                activeVerifyTls = verifyTls
+                return true
+            }
         }
         val ok = try {
             BaresipNativeBridge.nativeInit(userAgent.ifBlank { "AeroSIP-Softphone/1.0" }, verifyTls)
@@ -66,6 +80,7 @@ internal object BaresipCoreHost {
         }
         if (ok) {
             engineInitialized = true
+            activeVerifyTls = verifyTls
         }
         return ok
     }
@@ -152,9 +167,12 @@ internal object BaresipCoreHost {
         reason: String
     ) {
         val owner = synchronized(coreLock) {
-            driverByUaPtr[uaPtr]
-                ?: activeDrivers.firstOrNull { it.hasIncomingCallListener() }
-                ?: activeDrivers.firstOrNull()
+            if (uaPtr != 0L) {
+                driverByUaPtr[uaPtr]
+            } else {
+                activeDrivers.firstOrNull { it.hasIncomingCallListener() }
+                    ?: activeDrivers.firstOrNull()
+            }
         }
         val transport = owner?.currentTransportName() ?: lastActiveTransport
         val existingSession = sessionByCallPtr[callPtr]
@@ -223,6 +241,27 @@ internal object BaresipCoreHost {
                         BaresipNativeBridge.nativeRefreshRegisters()
                     } catch (_: Throwable) {}
                 }
+            }
+        }
+    }
+
+    fun restartForTlsVerifyIfIdleAsync(verifyTls: Boolean, onRestarted: () -> Unit = {}) {
+        hostScope.launch {
+            var restarted = false
+            synchronized(coreLock) {
+                if (BaresipNativeBridge.isNativeLibraryLoaded && engineInitialized && activeVerifyTls != verifyTls && sessionByCallPtr.isEmpty()) {
+                    try {
+                        BaresipNativeBridge.nativeShutdown()
+                    } catch (_: Throwable) {}
+                    engineInitialized = false
+                    activeVerifyTls = verifyTls
+                    driverByUaPtr.clear()
+                    driverByIdentityUri.clear()
+                    restarted = true
+                }
+            }
+            if (restarted) {
+                onRestarted()
             }
         }
     }
@@ -432,8 +471,8 @@ class BaresipProtocolDriver(
                 transport = currentTransport
             )
 
-            // Wait up to 4.5s for registration resolution outside coreLock
-            var timeoutTicks = 30
+            // Wait up to 9s for registration resolution outside coreLock (DNS SRV + TLS + 401 Digest)
+            var timeoutTicks = 60
             while (timeoutTicks > 0 && _state.value == RegistrationState.REGISTERING) {
                 delay(150)
                 timeoutTicks--

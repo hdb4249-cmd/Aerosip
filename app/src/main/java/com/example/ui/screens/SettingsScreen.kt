@@ -53,6 +53,8 @@ import com.example.data.SipAccount
 import com.example.ui.MainViewModel
 import com.example.voip.CallAlertManager
 import com.example.voip.DialplanEngine
+import com.example.ui.theme.amberAccentColor
+import com.example.ui.theme.emeraldAccentColor
 import java.util.Locale
 
 @Composable
@@ -546,8 +548,8 @@ fun SipAccountSettingsRow(
                 }
             } else {
                 val statusColor = when (acc.status) {
-                    "Registered" -> Color(0xFF4CAF50)
-                    "Registering..." -> Color(0xFFFFB300)
+                    "Registered" -> emeraldAccentColor()
+                    "Registering..." -> amberAccentColor()
                     "Registration Failed" -> Color(0xFFF44336)
                     else -> Color(0xFF9E9E9E)
                 }
@@ -624,8 +626,8 @@ fun SipAccountSettingsRow(
                             text = acc.status,
                             style = MaterialTheme.typography.labelSmall,
                             color = when (acc.status) {
-                                "Registered" -> Color(0xFF4CAF50)
-                                "Registering..." -> Color(0xFFFFB300)
+                                "Registered" -> emeraldAccentColor()
+                                "Registering..." -> amberAccentColor()
                                 "Registration Failed" -> Color(0xFFF44336)
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
                             }

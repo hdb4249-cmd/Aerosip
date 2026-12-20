@@ -36,6 +36,8 @@ import com.example.billing.FeatureTier
 import com.example.billing.FeatureTierCatalog
 import com.example.billing.MonetizedFeatureSpec
 import com.example.ui.MainViewModel
+import com.example.ui.theme.amberAccentColor
+import com.example.ui.theme.emeraldAccentColor
 
 @Composable
 fun PremiumCenterScreen(
@@ -311,15 +313,16 @@ fun GoogleAccountStatusAndValidityCard(viewModel: MainViewModel) {
                 }
 
                 if (email != null) {
+                    val returningGreen = emeraldAccentColor()
                     Surface(
-                        color = if (isNew) Color(0xFF3B82F6).copy(alpha = 0.14f) else Color(0xFF10B981).copy(alpha = 0.14f),
+                        color = if (isNew) Color(0xFF3B82F6).copy(alpha = 0.14f) else returningGreen.copy(alpha = 0.14f),
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         Text(
                             text = if (isNew) "NEW ACCOUNT" else "RETURNING",
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Black,
-                            color = if (isNew) Color(0xFF3B82F6) else Color(0xFF10B981),
+                            color = if (isNew) Color(0xFF2563EB) else returningGreen,
                             modifier = Modifier
                                 .padding(horizontal = 7.dp, vertical = 3.dp)
                                 .testTag("account_recognition_badge")
@@ -357,7 +360,7 @@ fun GoogleAccountStatusAndValidityCard(viewModel: MainViewModel) {
                             text = "${ent.remainingDays} days",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF10B981),
+                            color = emeraldAccentColor(),
                             modifier = Modifier.testTag("subscription_remaining_days_text")
                         )
                     }
@@ -443,10 +446,11 @@ fun ActiveProManagementCard(viewModel: MainViewModel) {
     val activity = context as? Activity
     val ent = viewModel.subscriptionEntitlement
 
+    val activeGreen = emeraldAccentColor()
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.35f)),
+        border = BorderStroke(1.dp, activeGreen.copy(alpha = 0.35f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("active_pro_management_card")
@@ -462,7 +466,7 @@ fun ActiveProManagementCard(viewModel: MainViewModel) {
                 Icon(
                     imageVector = Icons.Default.VerifiedUser,
                     contentDescription = "Pro Plan Active",
-                    tint = Color(0xFF10B981),
+                    tint = activeGreen,
                     modifier = Modifier.size(22.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
@@ -470,7 +474,7 @@ fun ActiveProManagementCard(viewModel: MainViewModel) {
                         text = "GOOGLE PLAY SUBSCRIPTION ACTIVE",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF10B981),
+                        color = activeGreen,
                         letterSpacing = 0.8.sp
                     )
                     if (ent.orderId.isNotBlank()) {
@@ -497,7 +501,7 @@ fun ActiveProManagementCard(viewModel: MainViewModel) {
                     "Unlimited Probes & PBX"
                 ).forEach { benefit ->
                     Surface(
-                        color = Color(0xFF10B981).copy(alpha = 0.12f),
+                        color = activeGreen.copy(alpha = 0.12f),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Row(
@@ -505,7 +509,7 @@ fun ActiveProManagementCard(viewModel: MainViewModel) {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(Icons.Default.Check, contentDescription = null, tint = Color(0xFF10B981), modifier = Modifier.size(12.dp))
+                            Icon(Icons.Default.Check, contentDescription = null, tint = activeGreen, modifier = Modifier.size(12.dp))
                             Text(benefit, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                         }
                     }
@@ -766,10 +770,10 @@ fun FeatureTierClassificationSection(isPremiumActive: Boolean) {
             color = MaterialTheme.colorScheme.onBackground
         )
 
-        TierGroupHeader("FREE TIER (UNLIMITED • AD-SUPPORTED)", Color(0xFF10B981))
+        TierGroupHeader("FREE TIER (UNLIMITED • AD-SUPPORTED)", emeraldAccentColor())
         freeFeatures.forEach { FeatureSpecCard(it, isPremiumActive) }
 
-        TierGroupHeader("MAJOR MODULES (LIMITED IN FREE MODE)", Color(0xFFF59E0B))
+        TierGroupHeader("MAJOR MODULES (LIMITED IN FREE MODE)", amberAccentColor())
         limitedFeatures.forEach { FeatureSpecCard(it, isPremiumActive) }
 
         TierGroupHeader("PRO SUBSCRIPTION EXCLUSIVES (AD-FREE)", MaterialTheme.colorScheme.primary)
@@ -791,9 +795,11 @@ private fun TierGroupHeader(title: String, tint: Color) {
 
 @Composable
 private fun FeatureSpecCard(spec: MonetizedFeatureSpec, isPremiumActive: Boolean) {
+    val freeUnlimitedColor = emeraldAccentColor()
+    val freeLimitedColor = amberAccentColor()
     val badgeColor = when (spec.tier) {
-        FeatureTier.FREE_UNLIMITED -> Color(0xFF10B981)
-        FeatureTier.FREE_LIMITED -> Color(0xFFF59E0B)
+        FeatureTier.FREE_UNLIMITED -> freeUnlimitedColor
+        FeatureTier.FREE_LIMITED -> freeLimitedColor
         FeatureTier.PRO_ONLY -> MaterialTheme.colorScheme.primary
     }
 
@@ -840,7 +846,7 @@ private fun FeatureSpecCard(spec: MonetizedFeatureSpec, isPremiumActive: Boolean
                 text = if (isPremiumActive) "Your Pro Plan: ${spec.proRule}" else "Free: ${spec.freeRule}  •  Pro: ${spec.proRule}",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (isPremiumActive) Color(0xFF10B981) else MaterialTheme.colorScheme.primary
+                color = if (isPremiumActive) freeUnlimitedColor else MaterialTheme.colorScheme.primary
             )
         }
     }

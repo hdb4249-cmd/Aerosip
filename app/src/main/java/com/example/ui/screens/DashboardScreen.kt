@@ -30,6 +30,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.SipAccount
 import com.example.ui.MainViewModel
 import com.example.ui.theme.AeroMonoFontFamily
+import com.example.ui.theme.amberAccentColor
+import com.example.ui.theme.emeraldAccentColor
 import java.util.Locale
 
 @Composable
@@ -662,8 +664,9 @@ fun SystemStatusWidget(viewModel: MainViewModel, activeAccount: SipAccount?) {
         else -> "COMPANION SYSTEM: STANDBY"
     }
 
+    val emerald = emeraldAccentColor()
     val glowColor = if (activeLineCount > 0) {
-        Color(0xFF10B981)
+        emerald
     } else {
         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
     }
@@ -848,9 +851,11 @@ fun SipDeviceListItemCard(
 ) {
     val isEvaluationRestricted = !account.isPrimary && !viewModel.isEvaluationActive && !viewModel.isPremiumActive
 
+    val emerald = emeraldAccentColor()
+    val amber = amberAccentColor()
     val statusColor = when (account.status) {
-        "Registered" -> Color(0xFF10B981)
-        "Registering..." -> Color(0xFFF59E0B)
+        "Registered" -> emerald
+        "Registering..." -> amber
         "Registration Failed" -> Color(0xFFEF4444)
         else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
     }

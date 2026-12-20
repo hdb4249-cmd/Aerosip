@@ -6,6 +6,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 
 @Composable
 fun MyApplicationTheme(
@@ -107,3 +108,15 @@ fun MyApplicationTheme(
         content = content
     )
 }
+
+@Composable
+fun emeraldAccentColor(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() > 0.5f) Color(0xFF047857) else Color(0xFF10B981)
+
+@Composable
+fun amberAccentColor(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() > 0.5f) Color(0xFFB45309) else Color(0xFFF59E0B)
+
+@Composable
+fun violetAccentColor(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() > 0.5f) Color(0xFF6D28D9) else Color(0xFF8B5CF6)

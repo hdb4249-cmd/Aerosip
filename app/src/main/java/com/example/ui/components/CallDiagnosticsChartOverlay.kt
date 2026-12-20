@@ -65,7 +65,12 @@ fun CallDiagnosticsChartOverlay(
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(true) }
+    val isMeasuring = remember(latestStats) {
+        latestStats.codec == "N/A" || latestStats.mosRating <= 0f
+    }
     val health = remember(latestStats) { classifyCallHealth(latestStats) }
+    val statusColor = if (isMeasuring) MaterialTheme.colorScheme.onSurfaceVariant else health.color
+    val statusLabel = if (isMeasuring) "Measuring..." else health.label
     val samples = remember(latestStats, history) {
         if (history.isEmpty()) listOf(latestStats) else history
     }
@@ -76,7 +81,7 @@ fun CallDiagnosticsChartOverlay(
             .testTag("call_diagnostics_overlay"),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        border = BorderStroke(1.dp, health.color.copy(alpha = 0.35f))
+        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f))
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             // Simplified Health Summary Header
@@ -99,19 +104,19 @@ fun CallDiagnosticsChartOverlay(
                         modifier = Modifier
                             .size(10.dp)
                             .clip(CircleShape)
-                            .background(health.color)
+                            .background(statusColor)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Icon(
                         imageVector = Icons.Default.NetworkCheck,
                         contentDescription = "Call Signal Quality",
-                        tint = health.color,
+                        tint = statusColor,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Column {
                         Text(
-                            text = "Call Signal: ${health.label}",
+                            text = "Call Signal: $statusLabel",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -203,8 +208,9 @@ fun CallDiagnosticsChartOverlay(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
+                        val mosText = if (isMeasuring) "MOS —" else "MOS ${String.format(Locale.US, "%.1f", latestStats.mosRating)}"
                         Text(
-                            text = "MOS ${String.format(Locale.US, "%.1f", latestStats.mosRating)} • ${latestStats.bitrateKbps.toInt()} kbps",
+                            text = "$mosText • ${latestStats.bitrateKbps.toInt()} kbps",
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

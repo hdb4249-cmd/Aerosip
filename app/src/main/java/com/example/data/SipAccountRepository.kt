@@ -36,8 +36,19 @@ class SipAccountRepository(
     suspend fun insertAccount(account: SipAccount): Long =
         appDao.insertAccount(encryptAccount(account))
 
-    suspend fun updateAccount(account: SipAccount) =
-        appDao.updateAccount(encryptAccount(account))
+    suspend fun updateAccount(account: SipAccount) {
+        val safeAccount = if (account.password.isEmpty()) {
+            val stored = appDao.getAccountById(account.id)
+            if (stored != null && SipCredentialCipher.isEncrypted(stored.password) && SipCredentialCipher.decrypt(stored.password).isEmpty()) {
+                account.copy(password = stored.password)
+            } else {
+                account
+            }
+        } else {
+            account
+        }
+        appDao.updateAccount(encryptAccount(safeAccount))
+    }
 
     suspend fun deleteAccount(account: SipAccount) = appDao.deleteAccount(account)
 
