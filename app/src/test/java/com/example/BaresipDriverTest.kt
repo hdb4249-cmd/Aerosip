@@ -135,7 +135,7 @@ class BaresipDriverTest {
         )
         assertTrue(aor.contains("<sips:1001@pbx.example.com:5061;transport=tls>"))
         assertTrue(aor.contains(";auth_user=\"1001\";auth_pass=\"sec;ret\\\"pw\""))
-        assertTrue(aor.contains(";outbound=\"<sips:edge.example.com;transport=tls;lr>\""))
+        assertTrue(aor.contains(";outbound=\"sips:edge.example.com;transport=tls;lr\""))
         assertTrue(aor.contains(";mediaenc=srtp-mandf"))
         assertTrue(aor.contains(";medianat=ice;stunserver=\"stun:stun.l.google.com:19302\""))
 
@@ -149,7 +149,7 @@ class BaresipDriverTest {
                 extras = mapOf("outbound_proxy" to "edge.example.com:5061")
             )
         )
-        assertTrue(lineWithProxy.contains(";outbound=\"<sips:edge.example.com:5061;transport=tls;lr>\""))
+        assertTrue(lineWithProxy.contains(";outbound=\"sips:edge.example.com:5061;transport=tls;lr\""))
 
         val lineWithSchemeProxy = BaresipNativeBridge.buildAccountLine(
             ProtocolCredentials(
@@ -161,7 +161,7 @@ class BaresipDriverTest {
                 extras = mapOf("outbound_proxy" to "sip:edge.example.com:5061")
             )
         )
-        assertTrue(lineWithSchemeProxy.contains(";outbound=\"<sips:edge.example.com:5061;transport=tls;lr>\""))
+        assertTrue(lineWithSchemeProxy.contains(";outbound=\"sips:edge.example.com:5061;transport=tls;lr\""))
 
         val lineWithSipsSchemeProxy = BaresipNativeBridge.buildAccountLine(
             ProtocolCredentials(
@@ -173,7 +173,7 @@ class BaresipDriverTest {
                 extras = mapOf("outbound_proxy" to "sips:edge.example.com")
             )
         )
-        assertTrue(lineWithSipsSchemeProxy.contains(";outbound=\"<sips:edge.example.com;transport=tls;lr>\""))
+        assertTrue(lineWithSipsSchemeProxy.contains(";outbound=\"sips:edge.example.com;transport=tls;lr\""))
 
         val lineWithDefaultOutbound = BaresipNativeBridge.buildAccountLine(
             ProtocolCredentials(

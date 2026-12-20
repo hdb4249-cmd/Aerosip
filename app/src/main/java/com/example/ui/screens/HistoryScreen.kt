@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.CallLog
 import com.example.ui.MainViewModel
+import com.example.ui.theme.emeraldAccentColor
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -346,14 +347,14 @@ fun HistoryScreen(
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Surface(
-                                            color = if (isPlaying) Color(0xFF10B981).copy(alpha = 0.16f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                            color = if (isPlaying) emeraldAccentColor().copy(alpha = 0.16f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
                                             shape = RoundedCornerShape(4.dp)
                                         ) {
                                             Text(
                                                 text = if (isPlaying) "PLAYING" else item.qualityBadge,
                                                 fontSize = 9.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (isPlaying) Color(0xFF10B981) else MaterialTheme.colorScheme.primary,
+                                                color = if (isPlaying) emeraldAccentColor() else MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                                             )
                                         }
@@ -487,7 +488,7 @@ fun CallLogItem(
     onDeleteClick: () -> Unit = {}
 ) {
     val (typeIcon, typeColor, typeLabel) = when (log.callType) {
-        "Incoming" -> Triple(Icons.AutoMirrored.Filled.CallReceived, Color(0xFF10B981), "Incoming")
+        "Incoming" -> Triple(Icons.AutoMirrored.Filled.CallReceived, emeraldAccentColor(), "Incoming")
         "Outgoing" -> Triple(Icons.AutoMirrored.Filled.CallMade, Color(0xFF3B82F6), "Outgoing")
         else -> Triple(Icons.AutoMirrored.Filled.CallMissed, Color(0xFFEF4444), "Missed")
     }

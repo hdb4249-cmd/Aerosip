@@ -23,6 +23,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.MainViewModel
+import com.example.ui.theme.amberAccentColor
+import com.example.ui.theme.emeraldAccentColor
 import com.example.voip.pbx.PbxConfigParser
 import kotlinx.coroutines.launch
 
@@ -208,7 +210,7 @@ fun PbxImportDialog(
                                         )
                                     }
                                     val hasPassword = acc.password.isNotBlank()
-                                    val badgeColor = if (hasPassword) Color(0xFF10B981) else Color(0xFFF59E0B)
+                                    val badgeColor = if (hasPassword) emeraldAccentColor() else amberAccentColor()
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
                                         color = badgeColor.copy(alpha = 0.15f)
@@ -247,7 +249,7 @@ fun PbxImportDialog(
                     }
                 },
                 enabled = parseResult != null && parseResult!!.accounts.isNotEmpty() || configText.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF047857)),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp)
             ) {

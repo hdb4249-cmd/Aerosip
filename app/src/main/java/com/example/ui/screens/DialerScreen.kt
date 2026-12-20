@@ -49,6 +49,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.SipAccount
 import com.example.ui.MainViewModel
 import com.example.ui.theme.AeroMonoFontFamily
+import com.example.ui.theme.emeraldAccentColor
 import com.example.voip.T9DialerMatcher
 import com.example.voip.VoipNetworkDiagnostics
 
@@ -302,6 +303,7 @@ fun SlidingDialerSheet(
                         account = diagnosticAcc,
                         stunServer = viewModel.stunServer,
                         verifyTls = viewModel.verifyTlsCertificates,
+                        mediaEncryption = viewModel.mediaEncryption,
                         onDismiss = { diagnosticAccountForShow = null }
                     )
                 }
@@ -354,7 +356,15 @@ fun SlidingDialerSheet(
                 }
 
                 // Live Dialplan Target URI Preview
-                val dialPreviewUri = remember(viewModel.dialInput, selectedAccount, viewModel.dialplanCountryCode, viewModel.dialplanOutboundPrefix, viewModel.dialplanStripDigits, viewModel.dialplanStripLeadingPlus) {
+                val dialPreviewUri = remember(
+                    viewModel.dialInput,
+                    selectedAccount,
+                    viewModel.dialplanCountryCode,
+                    viewModel.dialplanOutboundPrefix,
+                    viewModel.dialplanStripDigits,
+                    viewModel.dialplanStripLeadingPlus,
+                    viewModel.dialplanNormalizeFormatting
+                ) {
                     if (viewModel.dialInput.isNotBlank() && selectedAccount != null) {
                         viewModel.formatDialPreview(viewModel.dialInput, selectedAccount)
                     } else ""
@@ -697,6 +707,7 @@ fun SipConnectionDiagnosticDialog(
     account: SipAccount,
     stunServer: String = "stun.l.google.com:19302",
     verifyTls: Boolean = true,
+    mediaEncryption: String = "optional",
     onDismiss: () -> Unit
 ) {
     var selectedProtocol by remember { mutableStateOf(account.transport.uppercase().ifBlank { "UDP" }) }
@@ -874,12 +885,18 @@ fun SipConnectionDiagnosticDialog(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text("Media Security:", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            val isSecure = selectedProtocol == "TLS" || selectedProtocol == "WSS"
+                            val isWss = selectedProtocol == "WSS"
+                            val (mediaLabel, isSecureMedia) = when {
+                                isWss -> "DTLS-SRTP (WebRTC)" to true
+                                mediaEncryption == "mandatory" -> "SRTP Mandatory" to true
+                                mediaEncryption == "off" -> "RTP (Unencrypted)" to false
+                                else -> "SRTP Optional (SDES)" to true
+                            }
                             Text(
-                                if (isSecure) "SRTP / DTLS-SRTP" else "RTP (Standard)",
+                                mediaLabel,
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isSecure) Color(0xFF4CAF50) else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (isSecureMedia) emeraldAccentColor() else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Spacer(modifier = Modifier.height(4.dp))
@@ -895,7 +912,7 @@ fun SipConnectionDiagnosticDialog(
                                     text = if (pingLatency != null) "${pingLatency} ms" else "Unreachable / Timeout",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (pingLatency != null) Color(0xFF10B981) else MaterialTheme.colorScheme.error
+                                    color = if (pingLatency != null) emeraldAccentColor() else MaterialTheme.colorScheme.error
                                 )
                             }
                         }

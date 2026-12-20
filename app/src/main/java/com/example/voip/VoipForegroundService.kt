@@ -10,8 +10,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
-import android.media.AudioAttributes
-import android.media.RingtoneManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -32,7 +30,8 @@ class VoipForegroundService : Service() {
 
     companion object {
         const val KEEPALIVE_CHANNEL_ID = "aerosip_registration_keepalive_channel"
-        const val INCOMING_CALL_CHANNEL_ID = "aerosip_incoming_call_channel"
+        private const val LEGACY_INCOMING_CALL_CHANNEL_ID = "aerosip_incoming_call_channel"
+        const val INCOMING_CALL_CHANNEL_ID = "aerosip_incoming_call_channel_v2"
         const val ACTIVE_CALL_CHANNEL_ID = "aerosip_active_call_channel"
 
         const val NOTIFICATION_ID_KEEPALIVE = 2000
@@ -750,12 +749,13 @@ class VoipForegroundService : Service() {
             }
             manager.createNotificationChannel(keepAliveChannel)
 
-            val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            val audioAttributes = AudioAttributes.Builder()
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                .build()
+            // Remove legacy channel that baked in system ringtone audio (Android caches channel sound forever)
+            try {
+                manager.deleteNotificationChannel(LEGACY_INCOMING_CALL_CHANNEL_ID)
+            } catch (_: Throwable) {}
 
+            // Keep channel silent/non-vibrating so CallAlertManager is the single authority for
+            // custom ringtone, Ring Only, Vibrate Only, and Silent modes (no double-ringing).
             val incomingChannel = NotificationChannel(
                 INCOMING_CALL_CHANNEL_ID,
                 "Incoming VoIP Calls",
@@ -763,9 +763,8 @@ class VoipForegroundService : Service() {
             ).apply {
                 description = "Alerts for incoming VoIP voice and video calls over SIP and WSS"
                 enableLights(true)
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 800, 500, 800, 500, 800)
-                setSound(ringtoneUri, audioAttributes)
+                enableVibration(false)
+                setSound(null, null)
             }
             manager.createNotificationChannel(incomingChannel)
 

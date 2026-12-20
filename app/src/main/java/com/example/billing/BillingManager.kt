@@ -344,7 +344,12 @@ class BillingManager(private val context: Context) : PurchasesUpdatedListener {
 
         client.queryPurchasesAsync(params) { billingResult, purchaseList ->
             if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                applyMerchantPurchases(currentEmail, purchaseList, notifyUserIfEmpty)
+                applyMerchantPurchases(
+                    currentEmail = currentEmail,
+                    purchases = purchaseList,
+                    notifyUserIfEmpty = notifyUserIfEmpty,
+                    isAuthoritativeSnapshot = true
+                )
             } else {
                 Log.e("BillingManager", "Failed querying purchases: ${billingResult.debugMessage}")
                 if (notifyUserIfEmpty) {
@@ -354,10 +359,11 @@ class BillingManager(private val context: Context) : PurchasesUpdatedListener {
         }
     }
 
-    private fun applyMerchantPurchases(
+    internal fun applyMerchantPurchases(
         currentEmail: String,
         purchases: List<Purchase>,
-        notifyUserIfEmpty: Boolean
+        notifyUserIfEmpty: Boolean,
+        isAuthoritativeSnapshot: Boolean = false
     ) {
         if (currentEmail.isBlank()) {
             _isPremium.value = false
@@ -405,7 +411,13 @@ class BillingManager(private val context: Context) : PurchasesUpdatedListener {
                     "${ent.planName} active for $currentEmail (${ent.remainingDays} days remaining, valid until ${ent.formattedExpiryDate})."
             }
         } else {
-            loadPersistedEntitlementForEmail(currentEmail)
+            if (isAuthoritativeSnapshot) {
+                clearCachedEntitlementForEmail(currentEmail)
+                _entitlement.value = SubscriptionEntitlement(email = currentEmail)
+                _isPremium.value = false
+            } else {
+                loadPersistedEntitlementForEmail(currentEmail)
+            }
             if (notifyUserIfEmpty) {
                 val ent = _entitlement.value
                 _billingStatusMessage.value = if (ent.isActive) {
@@ -442,7 +454,12 @@ class BillingManager(private val context: Context) : PurchasesUpdatedListener {
                     _billingStatusMessage.value = "Purchase is pending payment confirmation in Google Play."
                 }
                 if (currentEmail.isNotBlank()) {
-                    applyMerchantPurchases(currentEmail, purchases, notifyUserIfEmpty = false)
+                    applyMerchantPurchases(
+                        currentEmail = currentEmail,
+                        purchases = purchases,
+                        notifyUserIfEmpty = false,
+                        isAuthoritativeSnapshot = false
+                    )
                     if (_isPremium.value) {
                         val ent = _entitlement.value
                         _billingStatusMessage.value =
@@ -657,13 +674,7 @@ class BillingManager(private val context: Context) : PurchasesUpdatedListener {
 
         // Self-heal corrupted subscription metadata if SKU exists but timestamp/SKU is invalid
         if (sku.isNotBlank() && computedExpiryMs == 0L) {
-            sharedPrefs.edit()
-                .remove("sub_sku_$hash")
-                .remove("sub_purchase_ms_$hash")
-                .remove("sub_expiry_ms_$hash")
-                .remove("sub_autorenew_$hash")
-                .remove("sub_order_$hash")
-                .apply()
+            clearCachedEntitlementForEmail(normalized)
         }
 
         val ent = SubscriptionEntitlement(
@@ -722,18 +733,22 @@ class BillingManager(private val context: Context) : PurchasesUpdatedListener {
         }
     }
 
+    private fun clearCachedEntitlementForEmail(normalizedEmail: String) {
+        val hash = hashEmail(normalizedEmail)
+        sharedPrefs.edit()
+            .remove("sub_sku_$hash")
+            .remove("sub_purchase_ms_$hash")
+            .remove("sub_expiry_ms_$hash")
+            .remove("sub_autorenew_$hash")
+            .remove("sub_order_$hash")
+            .apply()
+    }
+
     fun updatePremiumStatus(isActive: Boolean) {
         val email = normalizeEmail(_googleEmail.value)
         _isPremium.value = isActive
         if (!isActive && email.isNotBlank()) {
-            val hash = hashEmail(email)
-            sharedPrefs.edit()
-                .remove("sub_sku_$hash")
-                .remove("sub_purchase_ms_$hash")
-                .remove("sub_expiry_ms_$hash")
-                .remove("sub_autorenew_$hash")
-                .remove("sub_order_$hash")
-                .apply()
+            clearCachedEntitlementForEmail(email)
             _entitlement.value = SubscriptionEntitlement(email = email)
         }
     }

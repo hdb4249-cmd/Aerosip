@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.MainViewModel
+import com.example.ui.theme.emeraldAccentColor
 import com.example.voip.test.*
 import kotlinx.coroutines.launch
 
@@ -165,7 +166,7 @@ fun TestConsoleScreen(
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = when {
-                                summary.passRatePercentage == 100 -> Color(0xFF10B981)
+                                summary.passRatePercentage == 100 -> Color(0xFF047857)
                                 summary.passRatePercentage > 0 -> MaterialTheme.colorScheme.primary
                                 else -> MaterialTheme.colorScheme.surfaceVariant
                             }
@@ -195,7 +196,7 @@ fun TestConsoleScreen(
                             .fillMaxWidth()
                             .height(8.dp)
                             .clip(RoundedCornerShape(4.dp)),
-                        color = Color(0xFF10B981),
+                        color = emeraldAccentColor(),
                         trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
                     )
 
@@ -206,7 +207,7 @@ fun TestConsoleScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        MetricPill(label = "Passed", count = summary.passedTests, color = Color(0xFF10B981))
+                        MetricPill(label = "Passed", count = summary.passedTests, color = emeraldAccentColor())
                         MetricPill(label = "Failed", count = summary.failedTests, color = Color(0xFFEF4444))
                         MetricPill(label = "Pending", count = summary.pendingTests, color = Color(0xFF94A3B8))
                         MetricPill(label = "Duration", count = null, textValue = "${summary.totalDurationMs}ms", color = MaterialTheme.colorScheme.primary)
@@ -391,7 +392,7 @@ fun TestCaseCard(
         border = BorderStroke(
             1.dp,
             when (status) {
-                TestStatus.PASSED -> Color(0xFF10B981).copy(alpha = 0.5f)
+                TestStatus.PASSED -> emeraldAccentColor().copy(alpha = 0.5f)
                 TestStatus.FAILED -> Color(0xFFEF4444).copy(alpha = 0.5f)
                 TestStatus.RUNNING -> MaterialTheme.colorScheme.primary
                 else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
@@ -414,7 +415,7 @@ fun TestCaseCard(
                         TestStatus.PASSED -> Icon(
                             imageVector = Icons.Default.CheckCircle,
                             contentDescription = "Passed",
-                            tint = Color(0xFF10B981),
+                            tint = emeraldAccentColor(),
                             modifier = Modifier.size(20.dp)
                         )
                         TestStatus.FAILED -> Icon(
@@ -495,8 +496,8 @@ fun TestCaseCard(
                 Spacer(modifier = Modifier.height(8.dp))
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = if (status == TestStatus.PASSED) Color(0xFF10B981).copy(alpha = 0.08f) else Color(0xFFEF4444).copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, if (status == TestStatus.PASSED) Color(0xFF10B981).copy(alpha = 0.2f) else Color(0xFFEF4444).copy(alpha = 0.2f))
+                    color = if (status == TestStatus.PASSED) emeraldAccentColor().copy(alpha = 0.08f) else Color(0xFFEF4444).copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, if (status == TestStatus.PASSED) emeraldAccentColor().copy(alpha = 0.2f) else Color(0xFFEF4444).copy(alpha = 0.2f))
                 ) {
                     Text(
                         text = result.assertionSummary,
@@ -504,7 +505,7 @@ fun TestCaseCard(
                             .fillMaxWidth()
                             .padding(8.dp),
                         style = MaterialTheme.typography.bodySmall.copy(
-                            color = if (status == TestStatus.PASSED) Color(0xFF10B981) else Color(0xFFEF4444),
+                            color = if (status == TestStatus.PASSED) emeraldAccentColor() else Color(0xFFEF4444),
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp
                         )

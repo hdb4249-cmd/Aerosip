@@ -104,5 +104,12 @@ class SipDiagnosticsAndPbxTest {
         assertEquals("TLS", account.transport)
         assertTrue(account.isPrimary)
         assertTrue(account.isActiveRegistration)
+        assertEquals("SIP (TLS)", account.accountType)
+
+        val wssAccount = client.toSipAccount(
+            ext.copy(extension = "106", username = "106", port = "443", transport = "WSS"),
+            isPrimary = false
+        )
+        assertEquals("WSS (WebRTC/SIP-over-WS)", wssAccount.accountType)
     }
 }

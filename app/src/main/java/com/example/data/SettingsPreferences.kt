@@ -226,6 +226,16 @@ class SettingsPreferences(context: Context) {
         get() = safeGetBoolean("conn_verify_tls", true)
         set(value) = prefs.edit().putBoolean("conn_verify_tls", value).apply()
 
+    var mediaEncryption: String
+        get() {
+            val raw = safeGetString("conn_media_enc", "optional").trim().lowercase()
+            return if (raw in listOf("optional", "mandatory", "off")) raw else "optional"
+        }
+        set(value) {
+            val normalized = value.trim().lowercase().takeIf { it in listOf("optional", "mandatory", "off") } ?: "optional"
+            prefs.edit().putString("conn_media_enc", normalized).apply()
+        }
+
     // --- Dialplan ---
     var dialplanCountryCode: String
         get() = safeGetString("dialplan_country_code", "")

@@ -200,11 +200,11 @@ object BaresipNativeBridge {
                     val proxy = outboundProxy.trim()
                         .replaceFirst(Regex("^sips?:", RegexOption.IGNORE_CASE), "")
                     if (proxy.isNotBlank()) {
-                        append(";outbound=\"<$scheme:$proxy;transport=$transportParam;lr>\"")
+                        append(";outbound=\"$scheme:$proxy;transport=$transportParam;lr\"")
                     }
                 }
                 includeDefaultOutbound -> {
-                    append(";outbound=\"<$scheme:$hostPort;transport=$transportParam;lr>\"")
+                    append(";outbound=\"$scheme:$hostPort;transport=$transportParam;lr\"")
                 }
             }
             append(";regint=${regInt.coerceIn(60, 7200)}")

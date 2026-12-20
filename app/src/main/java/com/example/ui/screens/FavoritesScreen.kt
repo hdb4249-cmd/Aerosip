@@ -90,7 +90,7 @@ fun FavoritesScreen(
                 contentPadding = PaddingValues(bottom = 84.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(favorites) { favorite ->
+                items(favorites, key = { it.id }) { favorite ->
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),

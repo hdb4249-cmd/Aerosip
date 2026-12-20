@@ -1,5 +1,7 @@
 package com.example.data
 
+import java.io.File
+import java.io.RandomAccessFile
 import java.util.Locale
 
 /**
@@ -47,6 +49,72 @@ object RecordingRetentionManager {
             lower.contains("std8k") -> "8 kHz"
             else -> "16 kHz"
         }
+    }
+
+    /**
+     * Reads exact recording duration from a PCM WAV file's RIFF header (`fmt ` byteRate and
+     * `data` chunk size). Returns null if the file is missing, not a valid WAV, or incomplete.
+     */
+    fun readWavDurationSeconds(file: File): Int? {
+        if (!file.isFile || file.length() <= 44L) return null
+        return try {
+            RandomAccessFile(file, "r").use { raf ->
+                val fileLength = raf.length()
+                val header = ByteArray(12)
+                raf.readFully(header)
+                val riff = String(header, 0, 4, Charsets.US_ASCII)
+                val wave = String(header, 8, 4, Charsets.US_ASCII)
+                if (riff != "RIFF" || wave != "WAVE") return null
+
+                var byteRate = 0L
+                var dataSize = -1L
+                var pos = 12L
+                val chunkHeader = ByteArray(8)
+
+                while (pos + 8L <= fileLength) {
+                    raf.seek(pos)
+                    raf.readFully(chunkHeader)
+                    val chunkId = String(chunkHeader, 0, 4, Charsets.US_ASCII)
+                    val chunkSize = readUInt32LE(chunkHeader, 4)
+                    val payloadStart = pos + 8L
+
+                    when (chunkId) {
+                        "fmt " -> {
+                            if (chunkSize >= 16L && payloadStart + 12L <= fileLength) {
+                                val fmtBytes = ByteArray(12)
+                                raf.readFully(fmtBytes)
+                                byteRate = readUInt32LE(fmtBytes, 8)
+                            }
+                        }
+                        "data" -> {
+                            dataSize = if (chunkSize > 0L) {
+                                chunkSize.coerceAtMost((fileLength - payloadStart).coerceAtLeast(0L))
+                            } else {
+                                (fileLength - payloadStart).coerceAtLeast(0L)
+                            }
+                        }
+                    }
+
+                    if (byteRate > 0L && dataSize >= 0L) break
+                    val paddedSize = chunkSize + (chunkSize and 1L)
+                    if (paddedSize < 0L) break
+                    pos = payloadStart + paddedSize
+                }
+
+                if (byteRate <= 0L) return null
+                val effectiveDataBytes = if (dataSize >= 0L) dataSize else (fileLength - 44L).coerceAtLeast(0L)
+                (effectiveDataBytes / byteRate).coerceIn(0L, 86_400L).toInt()
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun readUInt32LE(bytes: ByteArray, offset: Int): Long {
+        return (bytes[offset].toLong() and 0xFFL) or
+            ((bytes[offset + 1].toLong() and 0xFFL) shl 8) or
+            ((bytes[offset + 2].toLong() and 0xFFL) shl 16) or
+            ((bytes[offset + 3].toLong() and 0xFFL) shl 24)
     }
 
     fun estimateDurationSeconds(fileName: String, sizeBytes: Long): Int {

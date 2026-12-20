@@ -1206,6 +1206,8 @@ fun VideoSettingsPanel(viewModel: MainViewModel) {
 @Composable
 fun ConnectivityPanel(viewModel: MainViewModel) {
     var expiryText by remember(viewModel.refreshInterval) { mutableStateOf(viewModel.refreshInterval.toString()) }
+    val accountsList by viewModel.accounts.collectAsStateWithLifecycle()
+    val isAnyRegistering = remember(accountsList) { accountsList.any { it.status == "Registering..." } }
 
     Column(
         modifier = Modifier
@@ -1247,8 +1249,57 @@ fun ConnectivityPanel(viewModel: MainViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Verify TLS Server Certificates", modifier = Modifier.weight(1f))
-                    Switch(checked = viewModel.verifyTlsCertificates, onCheckedChange = { viewModel.verifyTlsCertificates = it })
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Verify TLS Server Certificates")
+                        if (isAnyRegistering) {
+                            Text(
+                                text = "Unavailable while registration is in progress",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = viewModel.verifyTlsCertificates,
+                        enabled = !isAnyRegistering,
+                        onCheckedChange = { viewModel.verifyTlsCertificates = it },
+                        modifier = Modifier.testTag("verify_tls_switch")
+                    )
+                }
+
+                HorizontalDivider()
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Media Encryption (SRTP)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    val encOptions = listOf(
+                        "optional" to "Optional SRTP",
+                        "mandatory" to "Mandatory",
+                        "off" to "Off (RTP)"
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        encOptions.forEach { (value, label) ->
+                            val selected = viewModel.mediaEncryption == value
+                            FilterChip(
+                                selected = selected,
+                                enabled = !isAnyRegistering,
+                                onClick = { viewModel.mediaEncryption = value },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("media_enc_$value")
+                            )
+                        }
+                    }
                 }
 
                 HorizontalDivider()

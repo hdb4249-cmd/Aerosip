@@ -204,7 +204,11 @@ class IctPbxClient(
             status = "Unregistered",
             isPrimary = isPrimary,
             isActiveRegistration = ext.secret.isNotBlank(),
-            accountType = if (ext.transport.equals("TLS", ignoreCase = true)) "SIP (TLS)" else "SIP"
+            accountType = when (ext.transport.trim().uppercase()) {
+                "TLS" -> "SIP (TLS)"
+                "WSS", "WS" -> "WSS (WebRTC/SIP-over-WS)"
+                else -> "SIP"
+            }
         )
     }
 }

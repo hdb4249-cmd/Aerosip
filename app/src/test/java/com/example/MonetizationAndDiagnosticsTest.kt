@@ -446,4 +446,77 @@ class MonetizationAndDiagnosticsTest {
         assertTrue(vm.isGuestMode)
         assertEquals("Main", vm.currentScreen)
     }
+
+    @Test
+    fun authoritativeEmptyPlaySyncRevokesCanceledAutoRenewingSubscription() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        app.getSharedPreferences("aerosip_billing_prefs", 0).edit().clear().commit()
+        val billing = BillingManager(app)
+        val nowMs = System.currentTimeMillis()
+        val expiredStart = nowMs - (45L * BillingManager.MS_PER_DAY)
+
+        billing.saveGoogleSignIn("lapsed.user@gmail.com", nowMs = nowMs)
+        billing.recordVerifiedSubscription(
+            email = "lapsed.user@gmail.com",
+            productId = BillingManager.SKU_MONTHLY,
+            purchaseTimeMs = expiredStart,
+            isAutoRenewing = true,
+            orderId = "GPA.OLD-1234",
+            nowMs = nowMs
+        )
+        assertTrue("Cached auto-renew entitlement starts active", billing.isPremium.value)
+
+        // Non-authoritative partial update keeps cached entitlement
+        billing.applyMerchantPurchases(
+            currentEmail = "lapsed.user@gmail.com",
+            purchases = emptyList(),
+            notifyUserIfEmpty = false,
+            isAuthoritativeSnapshot = false
+        )
+        assertTrue("Partial update must not wipe cached entitlement", billing.isPremium.value)
+
+        // Authoritative empty snapshot from queryPurchasesAsync MUST revoke Pro and clear cache
+        billing.applyMerchantPurchases(
+            currentEmail = "lapsed.user@gmail.com",
+            purchases = emptyList(),
+            notifyUserIfEmpty = true,
+            isAuthoritativeSnapshot = true
+        )
+        assertFalse("Authoritative empty Play sync must revoke Pro", billing.isPremium.value)
+        assertFalse(billing.entitlement.value.isActive)
+        assertEquals(0, billing.entitlement.value.remainingDays)
+
+        // Re-signing in must not resurrect the canceled subscription
+        billing.saveGoogleSignIn("lapsed.user@gmail.com", nowMs = nowMs)
+        assertFalse("Revoked subscription must stay cleared across sign-in", billing.isPremium.value)
+    }
+
+    @Test
+    fun wavHeaderDurationOverridesMisleadingQualityTagInFileName() {
+        val tempWav = File.createTempFile("call_hd48k_test", ".wav")
+        try {
+            // 8 kHz mono 16-bit PCM = 16,000 bytes/sec, 5 seconds = 80,000 bytes of PCM data
+            val byteRate = 16_000
+            val dataSize = 80_000
+            val buf = java.nio.ByteBuffer.allocate(44 + dataSize).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            buf.put("RIFF".toByteArray(Charsets.US_ASCII))
+            buf.putInt(36 + dataSize)
+            buf.put("WAVE".toByteArray(Charsets.US_ASCII))
+            buf.put("fmt ".toByteArray(Charsets.US_ASCII))
+            buf.putInt(16) // PCM fmt chunk size
+            buf.putShort(1) // PCM format
+            buf.putShort(1) // mono
+            buf.putInt(8000) // sample rate
+            buf.putInt(byteRate)
+            buf.putShort(2) // block align
+            buf.putShort(16) // bits per sample
+            buf.put("data".toByteArray(Charsets.US_ASCII))
+            buf.putInt(dataSize)
+            tempWav.writeBytes(buf.array())
+
+            assertEquals(5, RecordingRetentionManager.readWavDurationSeconds(tempWav))
+        } finally {
+            tempWav.delete()
+        }
+    }
 }

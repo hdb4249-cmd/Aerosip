@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.MainViewModel
+import com.example.ui.theme.emeraldAccentColor
 import com.example.voip.acd.VicidialWallboardConnector
 import com.example.voip.ai.AiVoiceAgentEngine
 import com.example.voip.ai.AiVoiceEngineType
@@ -209,7 +210,7 @@ fun PbxCoreTabContent(viewModel: MainViewModel) {
                         )
                         Text(
                             text = "Auto-Validated",
-                            style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFF10B981), fontWeight = FontWeight.Bold)
+                            style = MaterialTheme.typography.labelSmall.copy(color = emeraldAccentColor(), fontWeight = FontWeight.Bold)
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
@@ -331,7 +332,7 @@ fun WebRtcGateTabContent() {
                     .defaultMinSize(minHeight = 48.dp)
                     .testTag("repo_hub_webrtc_connect_btn"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isConnected) Color(0xFFEF4444) else Color(0xFF10B981)
+                    containerColor = if (isConnected) Color(0xFFEF4444) else Color(0xFF047857)
                 ),
                 shape = RoundedCornerShape(10.dp)
             ) {
@@ -644,12 +645,12 @@ fun AiVoiceTabContent() {
                     Text(text = m.stageName, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold))
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = Color(0xFF10B981).copy(alpha = 0.15f)
+                        color = emeraldAccentColor().copy(alpha = 0.15f)
                     ) {
                         Text(
                             text = "${m.latencyMs} ms",
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFF047857), fontWeight = FontWeight.Bold)
+                            style = MaterialTheme.typography.labelSmall.copy(color = emeraldAccentColor(), fontWeight = FontWeight.Bold)
                         )
                     }
                 }
@@ -697,7 +698,7 @@ fun CallCenterTabContent(viewModel: MainViewModel) {
                     value = "${vicidialStats.dropRatePct}%",
                     subtitle = "Calls Dropped: ${vicidialStats.callsDropped}",
                     icon = Icons.AutoMirrored.Filled.CallMissed,
-                    color = if (vicidialStats.dropRatePct > 3f) Color(0xFFEF4444) else Color(0xFF10B981)
+                    color = if (vicidialStats.dropRatePct > 3f) Color(0xFFEF4444) else emeraldAccentColor()
                 )
                 WallboardMetricCard(
                     modifier = Modifier.weight(1f),

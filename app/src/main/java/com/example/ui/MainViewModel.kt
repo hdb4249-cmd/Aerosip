@@ -78,6 +78,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         AppDatabase.getDatabase(application).let { db ->
             SipAccountRepository(db.appDao(), db.callLogDao())
         }
+
+    private var _mediaEncryption by mutableStateOf(settingsPrefs.mediaEncryption)
+    var mediaEncryption: String
+        get() = _mediaEncryption
+        set(value) {
+            val normalized = value.trim().lowercase().takeIf { it in listOf("optional", "mandatory", "off") } ?: "optional"
+            if (_mediaEncryption == normalized) return
+            _mediaEncryption = normalized
+            settingsPrefs.mediaEncryption = normalized
+            if (activeCall.state == "Idle" || activeCall.state == "Ended") {
+                val activeIds = activeDrivers.keys.toList()
+                activeIds.forEach { id ->
+                    if (accounts.value.firstOrNull { it.id == id }?.isActiveRegistration == true) {
+                        toggleAccountRegistration(id, true)
+                    }
+                }
+            }
+        }
     )
     private val repository: SipAccountRepository
         get() = repositoryFlow.value
@@ -882,6 +900,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "keepalive_tcp" to keepAliveTCP.toString(),
             "register_expires" to refreshInterval.toString(),
             ProtocolCredentials.EXTRA_VERIFY_TLS to verifyTlsCertificates.toString(),
+            ProtocolCredentials.EXTRA_MEDIA_ENC to mediaEncryption,
             "echo_cancellation" to echoCancellation.toString(),
             "audio_gain" to audioGain.toString(),
             "enabled_codecs" to enabledCodecsCsv,
@@ -2274,7 +2293,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } ?: emptyList()
                 val sorted = files.sortedByDescending { it.lastModified() }.map { file ->
                     val sizeBytes = file.length()
-                    val durationEstSec = RecordingRetentionManager.estimateDurationSeconds(file.name, sizeBytes)
+                    val durationEstSec = RecordingRetentionManager.readWavDurationSeconds(file)
+                        ?: RecordingRetentionManager.estimateDurationSeconds(file.name, sizeBytes)
                     CallRecordingItem(
                         fileName = file.name,
                         filePath = file.absolutePath,

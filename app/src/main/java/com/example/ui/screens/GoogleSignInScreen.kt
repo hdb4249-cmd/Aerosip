@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.ui.MainViewModel
 import com.example.ui.components.AdSdkRuntimePolicy
+import com.example.ui.theme.emeraldAccentColor
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
@@ -180,7 +181,7 @@ fun GoogleSignInScreen(
                                 Icon(
                                     imageVector = if (viewModel.isPremiumActive) Icons.Default.Verified else Icons.Default.AccountCircle,
                                     contentDescription = "Active Google Account",
-                                    tint = if (viewModel.isPremiumActive) Color(0xFF10B981) else MaterialTheme.colorScheme.primary,
+                                    tint = if (viewModel.isPremiumActive) emeraldAccentColor() else MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(30.dp)
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
@@ -201,7 +202,7 @@ fun GoogleSignInScreen(
                                             "Returning Account • Free Ad-Supported Tier"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (viewModel.isPremiumActive) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (viewModel.isPremiumActive) emeraldAccentColor() else MaterialTheme.colorScheme.onSurfaceVariant,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
