@@ -649,6 +649,10 @@ fun SipAccountSettingsRow(
                     Text("Unlock", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             } else {
+                val isPreferredOutbound = viewModel.defaultOutboundAccountId == acc.id
+                var showMenu by remember(acc.id) { mutableStateOf(false) }
+                var showDeleteConfirm by remember(acc.id) { mutableStateOf(false) }
+
                 Switch(
                     checked = acc.isActiveRegistration,
                     onCheckedChange = { toggleChecked ->
@@ -660,45 +664,63 @@ fun SipAccountSettingsRow(
                     )
                 )
 
-                val isPreferredOutbound = viewModel.defaultOutboundAccountId == acc.id
-                IconButton(
-                    onClick = { viewModel.setDefaultOutboundAccount(acc.id) },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("set_default_line_${acc.id}")
-                ) {
-                    Icon(
-                        imageVector = if (isPreferredOutbound) Icons.Default.RadioButtonChecked else Icons.Default.RadioButtonUnchecked,
-                        contentDescription = "Set default outbound line",
-                        tint = if (isPreferredOutbound) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = onEditClick,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Edit,
-                        contentDescription = "Edit account",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                var showDeleteConfirm by remember(acc.id) { mutableStateOf(false) }
-
-                IconButton(
-                    onClick = { showDeleteConfirm = true },
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = "Delete account",
-                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.75f),
-                        modifier = Modifier.size(18.dp)
-                    )
+                Box {
+                    IconButton(
+                        onClick = { showMenu = true },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("settings_line_menu_${acc.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "More line actions",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showMenu,
+                        onDismissRequest = { showMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(if (isPreferredOutbound) "Default Outbound (Active)" else "Set as Default Outbound")
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (isPreferredOutbound) Icons.Default.RadioButtonChecked else Icons.Default.RadioButtonUnchecked,
+                                    contentDescription = null,
+                                    tint = if (isPreferredOutbound) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            onClick = {
+                                showMenu = false
+                                viewModel.setDefaultOutboundAccount(acc.id)
+                            },
+                            modifier = Modifier.testTag("set_default_line_${acc.id}")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Edit Account") },
+                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                            onClick = {
+                                showMenu = false
+                                onEditClick()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Delete Account", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            onClick = {
+                                showMenu = false
+                                showDeleteConfirm = true
+                            }
+                        )
+                    }
                 }
 
                 if (showDeleteConfirm) {

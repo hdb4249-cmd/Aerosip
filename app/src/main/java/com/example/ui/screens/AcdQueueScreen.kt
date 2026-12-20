@@ -78,8 +78,8 @@ fun AcdQueueScreen(
                 actions = {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFF10B981).copy(alpha = 0.15f),
-                        border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.4f)),
+                        color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.15f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f)),
                         modifier = Modifier.padding(end = 12.dp)
                     ) {
                         Row(
@@ -91,13 +91,13 @@ fun AcdQueueScreen(
                                 modifier = Modifier
                                     .size(8.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF10B981))
+                                    .background(MaterialTheme.colorScheme.tertiary)
                             )
                             Text(
                                 text = "PREVIEW",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF10B981)
+                                    color = MaterialTheme.colorScheme.tertiary
                                 )
                             )
                         }

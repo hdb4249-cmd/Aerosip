@@ -246,6 +246,8 @@ object BaresipNativeBridge {
             if (enabledCodecsCsv.contains("pcma") || enabledCodecsCsv.contains("g711a")) add("PCMA/8000/1")
         }.ifEmpty { listOf("opus/48000/2", "PCMU/8000/1", "PCMA/8000/1") }
 
+        val outboundProxy = extras["outbound_proxy"]?.trim()?.ifBlank { null }
+
         return buildFormattedAor(
             username = credentials.username,
             password = credentials.password,
@@ -253,7 +255,8 @@ object BaresipNativeBridge {
             port = credentials.port,
             transport = credentials.transport,
             regInt = regInt,
-            includeDefaultOutbound = true,
+            outboundProxy = outboundProxy,
+            includeDefaultOutbound = outboundProxy == null,
             stunServer = stunServer,
             useSrtp = true,
             tlsMediaEnc = "srtp-mandf",
@@ -268,17 +271,38 @@ object BaresipNativeBridge {
      * `codec|mos|jitterMs|packetLossPct|bitrateKbps|rttMs|encryption`
      */
     internal fun parseStatsPayload(raw: String?): CallQualityStats {
-        if (raw.isNullOrBlank()) return CallQualityStats()
+        if (raw.isNullOrBlank()) {
+            return CallQualityStats(
+                codec = "N/A",
+                mosRating = 0.0f,
+                jitterMs = 0.0f,
+                packetLossPct = 0.0f,
+                bitrateKbps = 0.0f,
+                roundTripTimeMs = 0.0f,
+                encryption = "NONE"
+            )
+        }
         val parts = raw.split("|")
-        if (parts.size < 7) return CallQualityStats()
+        if (parts.size < 7) {
+            return CallQualityStats(
+                codec = "N/A",
+                mosRating = 0.0f,
+                jitterMs = 0.0f,
+                packetLossPct = 0.0f,
+                bitrateKbps = 0.0f,
+                roundTripTimeMs = 0.0f,
+                encryption = "NONE"
+            )
+        }
+        val rawMos = parts[1].toFloatOrNull() ?: 0.0f
         return CallQualityStats(
-            codec = parts[0].ifBlank { "Opus" }.uppercase(),
-            mosRating = parts[1].toFloatOrNull()?.coerceIn(1.0f, 5.0f) ?: 4.8f,
-            jitterMs = parts[2].toFloatOrNull()?.coerceAtLeast(0.0f) ?: 4.2f,
+            codec = parts[0].ifBlank { "N/A" }.uppercase(),
+            mosRating = if (rawMos <= 0.0f) 0.0f else rawMos.coerceIn(1.0f, 5.0f),
+            jitterMs = parts[2].toFloatOrNull()?.coerceAtLeast(0.0f) ?: 0.0f,
             packetLossPct = parts[3].toFloatOrNull()?.coerceIn(0.0f, 100.0f) ?: 0.0f,
-            bitrateKbps = parts[4].toFloatOrNull()?.coerceAtLeast(0.0f) ?: 40.0f,
-            roundTripTimeMs = parts[5].toFloatOrNull()?.coerceAtLeast(0.0f) ?: 18.0f,
-            encryption = parts[6].ifBlank { "SRTP" }
+            bitrateKbps = parts[4].toFloatOrNull()?.coerceAtLeast(0.0f) ?: 0.0f,
+            roundTripTimeMs = parts[5].toFloatOrNull()?.coerceAtLeast(0.0f) ?: 0.0f,
+            encryption = parts[6].ifBlank { "NONE" }
         )
     }
 }

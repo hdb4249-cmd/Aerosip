@@ -1024,30 +1024,35 @@ Java_com_example_voip_BaresipNativeBridge_nativeGetCallStats(JNIEnv *env, jclass
     if (atomic_load(&g_engine_running) && is_call_alive(call)) {
         struct audio *au = call_audio(call);
         if (au) {
-            const struct aucodec *ac = audio_txcode(au);
-            const char *codec_name = (ac && ac->name) ? ac->name : "N/A";
-            const struct rtcp_stats *rs = audio_rtcp_stats(au);
-            float jitter_ms = rs ? (float)(rs->rx.jit / 1000.0) : 0.0f;
-            float rtt_ms = rs ? (float)(rs->rtt / 1000.0) : 0.0f;
-            float loss_pct = 0.0f;
-            if (rs && rs->rx.sent > 0) {
-                loss_pct = (float)(rs->rx.lost * 100.0 / (double)rs->rx.sent);
-                if (loss_pct < 0.0f) loss_pct = 0.0f;
+            const struct stream *s = audio_strm(au);
+            const struct aucodec *ac_tx = audio_codec(au, true);
+            const struct rtcp_stats *rtcp = s ? stream_rtcp_stats(s) : NULL;
+
+            const char *codec_name = (ac_tx && ac_tx->name) ? ac_tx->name : "N/A";
+            double jitter_ms = rtcp ? (1.0 * rtcp->rx.jit / 1000.0) : 0.0;
+            double rtt_ms = rtcp ? (1.0 * rtcp->rtt / 1000.0) : 0.0;
+            double loss_pct = 0.0;
+            if (rtcp && rtcp->rx.lost > 0) {
+                uint32_t rx_pkts = stream_metric_get_rx_n_packets(s);
+                uint64_t total = (uint64_t)rx_pkts + (uint64_t)rtcp->rx.lost;
+                if (total > 0) {
+                    loss_pct = (100.0 * (double)rtcp->rx.lost) / (double)total;
+                }
             }
-            float mos = rs
-                ? (4.5f - (loss_pct * 0.1f) - (jitter_ms > 30.0f ? 0.3f : 0.0f))
+            float mos = rtcp
+                ? (float)(4.5 - (loss_pct * 0.1) - (jitter_ms > 30.0 ? 0.3 : 0.0))
                 : 0.0f;
-            if (rs) {
+            if (rtcp) {
                 if (mos < 1.0f) mos = 1.0f;
                 if (mos > 4.9f) mos = 4.9f;
             }
-            float bitrate_kbps = (float)(audio_bitrate(au) / 1000.0);
-            if (bitrate_kbps < 0.0f) bitrate_kbps = 0.0f;
+            double rx_kbps = s ? ((double)stream_metric_get_rx_bitrate(s) / 1000.0) : 0.0;
+            if (rx_kbps < 0.0) rx_kbps = 0.0;
 
             snprintf(
                 out, sizeof(out),
                 "%s|%.2f|%.2f|%.2f|%.1f|%.1f|SRTP",
-                codec_name, mos, jitter_ms, loss_pct, bitrate_kbps, rtt_ms
+                codec_name, mos, jitter_ms, loss_pct, rx_kbps, rtt_ms
             );
         }
     }

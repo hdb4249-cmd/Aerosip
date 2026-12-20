@@ -52,6 +52,10 @@ fun HistoryScreen(
     var selectedFilter by remember { mutableStateOf("All") } // All, Incoming, Outgoing, Missed, Recordings
     var showClearAllConfirm by remember { mutableStateOf(false) }
 
+    LaunchedEffect(Unit) {
+        viewModel.loadCallRecordings()
+    }
+
     val incomingCount = remember(logs) { logs.count { it.callType == "Incoming" } }
     val outgoingCount = remember(logs) { logs.count { it.callType == "Outgoing" } }
     val missedCount = remember(logs) { logs.count { it.callType == "Missed" } }

@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -193,11 +194,12 @@ fun AboutScreen(
     }
 
     if (showOpenSourceDialog) {
+        val uriHandler = LocalUriHandler.current
         val notices = listOf(
             "Baresip & libre" to "Copyright © Alfred E. Heggestad, Richard Aas, Creytiv.com, Baresip Foundation — BSD-3-Clause License",
-            "OpenSSL" to "Apache License 2.0",
-            "Opus" to "Xiph.Org Foundation — BSD-3-Clause License",
-            "AndroidX, Jetpack Compose, Room, OkHttp, Kotlin Coroutines" to "Apache License 2.0"
+            "OpenSSL" to "Copyright © The OpenSSL Project Authors — Apache License 2.0",
+            "Opus" to "Copyright © Xiph.Org Foundation and contributors — BSD-3-Clause License",
+            "AndroidX, Jetpack Compose, Room, OkHttp, Kotlin Coroutines" to "Copyright © Respective Authors — Apache License 2.0"
         )
         AlertDialog(
             onDismissRequest = { showOpenSourceDialog = false },
@@ -243,6 +245,80 @@ fun AboutScreen(
                             }
                         }
                     }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "BSD-3-Clause License (Summary)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Permits redistribution and modification in source or binary form if copyright notices and disclaimers are retained, without using contributor names for endorsement. Provided as-is without warranty.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(
+                                onClick = {
+                                    runCatching { uriHandler.openUri("https://opensource.org/license/bsd-3-clause") }
+                                },
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("about_bsd_license_link")
+                            ) {
+                                Text("View Full BSD-3-Clause Text")
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Apache License 2.0 (Summary)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Permits commercial use, modification, distribution, and patent licensing with attribution, notice preservation, and change documentation. Provided as-is without warranty.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(
+                                onClick = {
+                                    runCatching { uriHandler.openUri("https://www.apache.org/licenses/LICENSE-2.0") }
+                                },
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("about_apache_license_link")
+                            ) {
+                                Text("View Full Apache-2.0 Text")
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "All third-party names, logos, and trademarks are the property of their respective owners and are used solely for identification.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                    )
                 }
             },
             confirmButton = {

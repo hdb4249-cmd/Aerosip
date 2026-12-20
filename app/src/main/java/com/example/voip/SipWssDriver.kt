@@ -16,6 +16,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -388,6 +389,14 @@ class SipWssDriver : ProtocolDriver {
             return regex.find(headerLine)?.groupValues?.getOrNull(1)
         }
 
+        private val digestRandom = SecureRandom()
+
+        internal fun generateDigestCnonce(): String {
+            val bytes = ByteArray(8)
+            digestRandom.nextBytes(bytes)
+            return bytes.joinToString("") { "%02x".format(it) }
+        }
+
         internal fun computeDigestHeader(
             headerName: String,
             method: String,
@@ -398,7 +407,7 @@ class SipWssDriver : ProtocolDriver {
             uri: String,
             qop: String? = null,
             nc: String = "00000001",
-            cnonce: String = "aerosip01"
+            cnonce: String = generateDigestCnonce()
         ): String {
             val ha1 = md5("$username:$realm:$password")
             val ha2 = md5("$method:$uri")

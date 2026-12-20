@@ -122,10 +122,28 @@ class BaresipDriverTest {
             stunServer = "stun.l.google.com:19302",
             useSrtp = true
         )
-        assertTrue(aor.contains("<sip:1001@pbx.example.com:5061;transport=tls>"))
+        assertTrue(aor.contains("<sips:1001@pbx.example.com:5061;transport=tls>"))
         assertTrue(aor.contains(";auth_user=\"1001\";auth_pass=\"sec;ret\\\"pw\""))
-        assertTrue(aor.contains(";mediaenc=srtp-mand"))
-        assertTrue(aor.contains(";medianat=ice;stunserver=stun:stun.l.google.com:19302"))
+        assertTrue(aor.contains(";outbound=\"<sips:edge.example.com;transport=tls;lr>\""))
+        assertTrue(aor.contains(";mediaenc=srtp-mandf"))
+        assertTrue(aor.contains(";medianat=ice;stunserver=\"stun:stun.l.google.com:19302\""))
+
+        val lineWithProxy = BaresipNativeBridge.buildAccountLine(
+            ProtocolCredentials(
+                username = "1001",
+                domain = "pbx.example.com",
+                password = "pw",
+                port = 5061,
+                transport = "TLS",
+                extras = mapOf("outbound_proxy" to "edge.example.com:5061")
+            )
+        )
+        assertTrue(lineWithProxy.contains(";outbound=\"<sips:edge.example.com:5061;transport=tls;lr>\""))
+
+        val emptyStats = BaresipNativeBridge.parseStatsPayload("N/A|0.0|0.0|0.0|0.0|0.0|NONE")
+        assertEquals("N/A", emptyStats.codec)
+        assertEquals(0.0f, emptyStats.mosRating, 0.001f)
+        assertEquals("NONE", emptyStats.encryption)
     }
 
     @Test
@@ -137,7 +155,7 @@ class BaresipDriverTest {
             port = 5061,
             transport = "TLS"
         )
-        assertTrue(rawIpv6Aor.startsWith("<sip:1001@[2001:db8::1]:5061;transport=tls>"))
+        assertTrue(rawIpv6Aor.startsWith("<sips:1001@[2001:db8::1]:5061;transport=tls>"))
 
         val bracketedIpv6Aor = BaresipProtocolDriver.buildBaresipAor(
             username = "1001",

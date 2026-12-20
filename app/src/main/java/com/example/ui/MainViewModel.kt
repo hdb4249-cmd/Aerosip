@@ -2171,7 +2171,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             lastNetworkProbe = VoipNetworkDiagnostics.probeServerConnectivity(
                 host = targetAcc.domain,
                 port = targetAcc.port.toIntOrNull() ?: 5060,
-                transport = targetAcc.transport
+                transport = targetAcc.transport,
+                verifyTls = verifyTlsCertificates
             )
             isProbingNetwork = false
         }

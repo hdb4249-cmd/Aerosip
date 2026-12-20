@@ -192,7 +192,7 @@ fun LicenseHeroBlock(viewModel: MainViewModel) {
 
     val gradientBrush = remember(primaryColor, secondaryColor, isPremium) {
         if (isPremium) {
-            Brush.horizontalGradient(colors = listOf(Color(0xFF7C3AED), Color(0xFFEC4899)))
+            Brush.horizontalGradient(colors = listOf(secondaryColor, primaryColor))
         } else {
             Brush.horizontalGradient(colors = listOf(primaryColor, secondaryColor))
         }

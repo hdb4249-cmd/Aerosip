@@ -72,6 +72,13 @@ fun PbxImportDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (selectedTab == 0) {
+                    Text(
+                        text = "Tip: Quote passwords containing ';' in PJSIP INI files (e.g. password = \"my;pass\").",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                    )
+                }
                 if (!viewModel.isPremiumActive) {
                     Text(
                         text = "Free Tier: ${viewModel.remainingFreePbxImports()}/${com.example.billing.FeatureTierCatalog.FREE_LIFETIME_PBX_IMPORTS_LIMIT} PBX imports remaining (Pro: Unlimited)",

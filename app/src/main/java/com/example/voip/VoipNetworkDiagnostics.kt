@@ -8,8 +8,12 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 
 data class NetworkProbeResult(
     val host: String,
@@ -39,7 +43,8 @@ object VoipNetworkDiagnostics {
     suspend fun probeServerConnectivity(
         host: String,
         port: Int,
-        transport: String
+        transport: String,
+        verifyTls: Boolean = true
     ): NetworkProbeResult = withContext(Dispatchers.IO) {
         val cleanHost = host.trim()
         if (cleanHost.isBlank()) {
@@ -127,13 +132,31 @@ object VoipNetworkDiagnostics {
         val start = System.currentTimeMillis()
         try {
             if (upper == "TLS" || upper == "WSS") {
-                val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+                val factory: SSLSocketFactory = if (verifyTls) {
+                    SSLSocketFactory.getDefault() as SSLSocketFactory
+                } else {
+                    val trustAll = arrayOf<TrustManager>(
+                        object : X509TrustManager {
+                            override fun checkClientTrusted(chain: Array<X509Certificate>?, authType: String?) {}
+                            override fun checkServerTrusted(chain: Array<X509Certificate>?, authType: String?) {}
+                            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+                        }
+                    )
+                    SSLContext.getInstance("TLS").apply {
+                        init(null, trustAll, SecureRandom())
+                    }.socketFactory
+                }
                 (factory.createSocket() as SSLSocket).use { sslSocket ->
                     sslSocket.soTimeout = 3000
                     sslSocket.connect(InetSocketAddress(resolvedIp, port.coerceIn(1, 65535)), 3000)
                     sslSocket.startHandshake()
                     val rtt = (System.currentTimeMillis() - start).coerceAtLeast(1L)
                     val cipher = sslSocket.session?.cipherSuite
+                    val note = if (verifyTls) {
+                        "TLS handshake verified (${cipher ?: "TLS"})"
+                    } else {
+                        "TLS connected (${cipher ?: "TLS"}, verification disabled)"
+                    }
                     return@withContext NetworkProbeResult(
                         host = cleanHost,
                         resolvedIp = resolvedIp,
@@ -141,7 +164,7 @@ object VoipNetworkDiagnostics {
                         latencyMs = rtt,
                         protocolUsed = upper,
                         tlsCipherSuite = cipher,
-                        detailMessage = "TLS handshake verified (${cipher ?: "TLS"})"
+                        detailMessage = note
                     )
                 }
             } else {

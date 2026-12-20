@@ -59,6 +59,7 @@ class VoipForegroundService : Service() {
         const val EXTRA_IS_PUSH_TRIGGERED = "extra_is_push_triggered"
 
         const val INCOMING_RING_TIMEOUT_MS = 35_000L
+        const val PUSH_WAKEUP_TIMEOUT_MS = 35_000L
         const val ANSWER_HANDSHAKE_TIMEOUT_MS = 10_000L
         const val CALL_WAKELOCK_TIMEOUT_MS = 120 * 60 * 1000L
 
@@ -214,6 +215,7 @@ class VoipForegroundService : Service() {
     private var keepAlivePingJob: Job? = null
     private var incomingRingTimeoutJob: Job? = null
     private var answerTimeoutJob: Job? = null
+    private var pushWakeupTimeoutJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -227,6 +229,7 @@ class VoipForegroundService : Service() {
         isServiceActive = true
         when (intent?.action) {
             ACTION_START_KEEPALIVE -> {
+                cancelPushWakeupTimeout()
                 lastRegisteredCount = intent.getIntExtra(EXTRA_REGISTERED_COUNT, 1).coerceAtLeast(1)
                 lastAccountName = intent.getStringExtra(EXTRA_ACCOUNT_NAME) ?: "SIP Line"
                 if (!isCallActive && !isIncomingRinging) {
@@ -236,6 +239,7 @@ class VoipForegroundService : Service() {
             }
 
             ACTION_STOP_KEEPALIVE -> {
+                cancelPushWakeupTimeout()
                 lastRegisteredCount = 0
                 if (!isCallActive && !isIncomingRinging) {
                     stopPeriodicKeepAlivePing()
@@ -257,12 +261,16 @@ class VoipForegroundService : Service() {
                         isCallFlow = false
                     )
                     isKeepAliveActive = true
+                    if (lastRegisteredCount == 0) {
+                        startPushWakeupTimeout()
+                    }
                 }
                 val listener = onPushWakeupListener
                 listener?.invoke()
             }
 
             ACTION_INCOMING_CALL -> {
+                cancelPushWakeupTimeout()
                 isIncomingRinging = true
                 isCallActive = false
                 cancelAnswerTimeout()
@@ -280,6 +288,7 @@ class VoipForegroundService : Service() {
             }
 
             ACTION_START_CALL -> {
+                cancelPushWakeupTimeout()
                 cancelIncomingRingTimeout()
                 cancelAnswerTimeout()
                 isIncomingRinging = false
@@ -422,6 +431,30 @@ class VoipForegroundService : Service() {
     private fun cancelAnswerTimeout() {
         answerTimeoutJob?.cancel()
         answerTimeoutJob = null
+    }
+
+    private fun startPushWakeupTimeout(timeoutMs: Long = PUSH_WAKEUP_TIMEOUT_MS) {
+        pushWakeupTimeoutJob?.cancel()
+        pushWakeupTimeoutJob = serviceScope.launch {
+            delay(timeoutMs)
+            withContext(Dispatchers.Main) {
+                if (!isCallActive && !isIncomingRinging && lastRegisteredCount == 0) {
+                    SipDiagnosticsLogger.logSystemEvent(
+                        "PUSH_WAKEUP_TIMEOUT",
+                        "Standalone push wake-up timed out after ${timeoutMs / 1000}s with no active lines or incoming call — stopping foreground service"
+                    )
+                    stopPeriodicKeepAlivePing()
+                    releaseWakeLock()
+                    stopForegroundSafely()
+                    stopSelf()
+                }
+            }
+        }
+    }
+
+    private fun cancelPushWakeupTimeout() {
+        pushWakeupTimeoutJob?.cancel()
+        pushWakeupTimeoutJob = null
     }
 
     private fun handleCallEnded() {
@@ -753,6 +786,7 @@ class VoipForegroundService : Service() {
         stopPeriodicKeepAlivePing()
         cancelIncomingRingTimeout()
         cancelAnswerTimeout()
+        cancelPushWakeupTimeout()
         releaseWakeLock()
         wakeLock = null
         wifiLock = null

@@ -301,6 +301,7 @@ fun SlidingDialerSheet(
                     SipConnectionDiagnosticDialog(
                         account = diagnosticAcc,
                         stunServer = viewModel.stunServer,
+                        verifyTls = viewModel.verifyTlsCertificates,
                         onDismiss = { diagnosticAccountForShow = null }
                     )
                 }
@@ -440,11 +441,12 @@ fun SlidingDialerSheet(
                     rows.forEach { rowSpec ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally)
                         ) {
                             rowSpec.forEach { keySpec ->
                                 KeypadButton(
                                     spec = keySpec,
+                                    modifier = Modifier.weight(1f),
                                     onClick = {
                                         if (viewModel.dialInput.length < 64) {
                                             viewModel.dialInput += keySpec.digit
@@ -641,13 +643,15 @@ data class DialerKeySpec(val digit: String, val alph: String)
 @Composable
 fun KeypadButton(
     spec: DialerKeySpec,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
     Surface(
-        modifier = Modifier
-            .size(72.dp)
+        modifier = modifier
+            .sizeIn(maxWidth = 72.dp, maxHeight = 72.dp)
+            .aspectRatio(1f)
             .clip(CircleShape)
             .combinedClickable(
                 onClick = {
@@ -692,6 +696,7 @@ fun KeypadButton(
 fun SipConnectionDiagnosticDialog(
     account: SipAccount,
     stunServer: String = "stun.l.google.com:19302",
+    verifyTls: Boolean = true,
     onDismiss: () -> Unit
 ) {
     var selectedProtocol by remember { mutableStateOf(account.transport.uppercase().ifBlank { "UDP" }) }
@@ -719,7 +724,8 @@ fun SipConnectionDiagnosticDialog(
         val probeResult = VoipNetworkDiagnostics.probeServerConnectivity(
             host = account.domain,
             port = probePort,
-            transport = selectedProtocol
+            transport = selectedProtocol,
+            verifyTls = verifyTls
         )
         logs.add(
             if (probeResult.resolvedIp != null) "[DNS] Resolved ${account.domain} -> ${probeResult.resolvedIp}"
@@ -941,7 +947,7 @@ fun SipConnectionDiagnosticDialog(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(100.dp)
+                        .heightIn(min = 120.dp, max = 180.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(Color.Black)
                         .padding(8.dp)

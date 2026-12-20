@@ -11,10 +11,17 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.*
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,10 +35,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -56,6 +66,8 @@ fun CallOverlayScreen(
     val call = viewModel.activeCall
     val liveCaptions by SpeechAudioBridge.captions.collectAsStateWithLifecycle()
     val isListeningAudio by SpeechAudioBridge.isListening.collectAsStateWithLifecycle()
+    val contactsList by viewModel.contacts.collectAsStateWithLifecycle()
+    val haptic = LocalHapticFeedback.current
     if (call.state == "Idle") return
 
     var showKeypad by remember(call.id) { mutableStateOf(false) }
@@ -367,10 +379,21 @@ fun CallOverlayScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 if (call.isRecording) {
+                                    val pulseTransition = rememberInfiniteTransition(label = "rec_pulse")
+                                    val recDotAlpha by pulseTransition.animateFloat(
+                                        initialValue = 1f,
+                                        targetValue = 0.25f,
+                                        animationSpec = infiniteRepeatable(
+                                            animation = tween(durationMillis = 700),
+                                            repeatMode = RepeatMode.Reverse
+                                        ),
+                                        label = "rec_dot_alpha"
+                                    )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Box(
                                         modifier = Modifier
                                             .size(8.dp)
+                                            .alpha(recDotAlpha)
                                             .clip(CircleShape)
                                             .background(Color(0xFFE53935))
                                     )
@@ -585,7 +608,10 @@ fun CallOverlayScreen(
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             IconButton(
-                                onClick = { viewModel.answerCall() },
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.answerCall()
+                                },
                                 modifier = Modifier
                                     .size(64.dp)
                                     .clip(CircleShape)
@@ -610,7 +636,10 @@ fun CallOverlayScreen(
 
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             IconButton(
-                                onClick = { viewModel.rejectCall() },
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.rejectCall()
+                                },
                                 modifier = Modifier
                                     .size(64.dp)
                                     .clip(CircleShape)
@@ -757,6 +786,46 @@ fun CallOverlayScreen(
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth()
                                     )
+                                    if (contactsList.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        Text(
+                                            text = "Quick Pick",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            items(contactsList, key = { it.id }) { contact ->
+                                                AssistChip(
+                                                    onClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        transferTarget = contact.phone
+                                                    },
+                                                    label = {
+                                                        Text(
+                                                            text = contact.name,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Person,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    },
+                                                    modifier = Modifier
+                                                        .defaultMinSize(minHeight = 48.dp)
+                                                        .testTag("transfer_quick_pick_${contact.id}")
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             },
                             confirmButton = {
@@ -829,7 +898,10 @@ fun CallOverlayScreen(
                                                 .size(48.dp)
                                                 .clip(CircleShape)
                                                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                                                .clickable { viewModel.sendDtmf(dKey) },
+                                                .clickable {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    viewModel.sendDtmf(dKey)
+                                                },
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
@@ -847,7 +919,10 @@ fun CallOverlayScreen(
                     Spacer(modifier = Modifier.height(20.dp))
 
                     Button(
-                        onClick = { viewModel.endCall() },
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            viewModel.endCall()
+                        },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935)),
                         modifier = Modifier
                             .fillMaxWidth(0.8f)
@@ -1068,12 +1143,16 @@ fun CallControlToggle(
     tag: String = "",
     onClick: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.padding(4.dp)
     ) {
         IconButton(
-            onClick = onClick,
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            },
             modifier = Modifier
                 .size(52.dp)
                 .clip(CircleShape)

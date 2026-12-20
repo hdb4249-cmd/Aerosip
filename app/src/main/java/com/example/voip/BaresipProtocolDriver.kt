@@ -268,12 +268,12 @@ class BaresipProtocolDriver(
             transport = transport,
             regInt = regInt,
             outboundProxy = outboundProxy,
-            includeDefaultOutbound = false,
+            includeDefaultOutbound = outboundProxy.isNullOrBlank(),
             stunServer = stunServer,
             useSrtp = useSrtp,
-            tlsMediaEnc = "srtp-mand",
-            useSipsForTls = false,
-            quoteStunServer = false,
+            tlsMediaEnc = "srtp-mandf",
+            useSipsForTls = true,
+            quoteStunServer = true,
             audioCodecs = null
         )
     }
@@ -305,6 +305,9 @@ class BaresipProtocolDriver(
 
     @Volatile
     private var recordingSampleRate: Int = 16000
+
+    @Volatile
+    private var currentVerifyTls: Boolean = true
 
     override fun setIncomingCallListener(listener: ((CallSession, String, String) -> Unit)?) {
         incomingCallCallback = listener
@@ -378,6 +381,7 @@ class BaresipProtocolDriver(
         currentUsername = credentials.username.trim()
         currentPort = credentials.port.coerceIn(1, 65535)
         recordingSampleRate = credentials.extras["recording_sample_rate"]?.toIntOrNull()?.coerceIn(8000, 48000) ?: 16000
+        currentVerifyTls = credentials.extras[ProtocolCredentials.EXTRA_VERIFY_TLS]?.toBooleanStrictOrNull() ?: true
 
         val uaHeader = credentials.extras["user_agent"]?.trim()?.ifBlank { null } ?: "AeroSIP-Softphone/1.0"
         val accountLine = BaresipNativeBridge.buildAccountLine(credentials)
@@ -457,7 +461,12 @@ class BaresipProtocolDriver(
 
     override suspend fun ping(): Long {
         if (currentDomain.isBlank()) return -1L
-        val probe = VoipNetworkDiagnostics.probeServerConnectivity(currentDomain, currentPort, currentTransport)
+        val probe = VoipNetworkDiagnostics.probeServerConnectivity(
+            host = currentDomain,
+            port = currentPort,
+            transport = currentTransport,
+            verifyTls = currentVerifyTls
+        )
         return probe.latencyMs
     }
 
