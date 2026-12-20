@@ -288,7 +288,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val activeIds = activeDrivers.keys.toList()
                 com.example.voip.BaresipCoreHost.restartForTlsVerifyIfIdleAsync(value) {
                     viewModelScope.launch(Dispatchers.Main) {
-                        activeIds.forEach { id -> toggleAccountRegistration(id, true) }
+                        activeIds.forEach { id ->
+                            if (accounts.value.firstOrNull { it.id == id }?.isActiveRegistration == true) {
+                                toggleAccountRegistration(id, true)
+                            }
+                        }
                     }
                 }
             }

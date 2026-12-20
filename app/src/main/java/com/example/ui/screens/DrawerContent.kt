@@ -281,7 +281,7 @@ fun DrawerContent(
                                 text = validitySummary,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (viewModel.isPremiumActive) Color(0xFF10B981) else MaterialTheme.colorScheme.primary
+                                color = if (viewModel.isPremiumActive) emeraldAccentColor() else MaterialTheme.colorScheme.primary
                             )
                             Text(
                                 text = email,

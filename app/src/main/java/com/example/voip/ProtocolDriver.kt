@@ -34,6 +34,7 @@ data class ProtocolCredentials(
 ) {
     companion object {
         const val EXTRA_VERIFY_TLS = "verify_tls_certs"
+        const val EXTRA_MEDIA_ENC = "media_enc" // "optional" (default), "mandatory", or "off"
     }
 }
 

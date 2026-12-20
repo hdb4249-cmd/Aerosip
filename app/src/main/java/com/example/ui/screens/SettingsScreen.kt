@@ -550,7 +550,7 @@ fun SipAccountSettingsRow(
                 val statusColor = when (acc.status) {
                     "Registered" -> emeraldAccentColor()
                     "Registering..." -> amberAccentColor()
-                    "Registration Failed" -> Color(0xFFF44336)
+                    "Registration Failed" -> MaterialTheme.colorScheme.error
                     else -> Color(0xFF9E9E9E)
                 }
 
@@ -628,7 +628,7 @@ fun SipAccountSettingsRow(
                             color = when (acc.status) {
                                 "Registered" -> emeraldAccentColor()
                                 "Registering..." -> amberAccentColor()
-                                "Registration Failed" -> Color(0xFFF44336)
+                                "Registration Failed" -> MaterialTheme.colorScheme.error
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
                             }
                         )

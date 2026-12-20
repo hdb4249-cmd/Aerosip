@@ -469,7 +469,11 @@ fun CallOverlayScreen(
                                     ) {
                                         Icon(Icons.Default.Videocam, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(13.dp))
                                         Text(
-                                            text = "HD Video ${viewModel.resolution} • ${viewModel.cameraFacing} Cam",
+                                            text = if (call.isNativeVideoSession) {
+                                                "HD Video ${viewModel.resolution} • ${viewModel.cameraFacing} Cam"
+                                            } else {
+                                                "HD Video ${viewModel.resolution} • ${viewModel.cameraFacing} Cam (Preview)"
+                                            },
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                                         )
                                     }

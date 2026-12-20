@@ -110,7 +110,7 @@ build_for_abi() {
         export PATH="${TOOLCHAIN}/bin:${PATH}"
         ./Configure "${OPENSSL_TARGET}" \
             "-D__ANDROID_API__=${ANDROID_API}" \
-            no-shared no-tests no-ui-console no-stdio-engine \
+            no-shared no-tests no-ui-console no-engine \
             --prefix="${PREFIX}" --openssldir="${PREFIX}/ssl"
         make -j"${JOBS}" build_libs
         make install_dev

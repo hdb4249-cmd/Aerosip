@@ -97,8 +97,19 @@ class BaresipDriverTest {
         assertTrue(line.contains("auth_user=\"1001\""))
         assertTrue(line.contains("auth_pass=\"Sec\\\"ret\\\\99\""))
         assertTrue(line.contains("regint=600"))
-        assertTrue(line.contains("mediaenc=srtp-mandf"))
+        assertTrue(line.contains("mediaenc=srtp"))
+        assertTrue(!line.contains("mediaenc=srtp-mandf"))
         assertTrue(line.contains("audio_codecs=opus/48000/2,G722/16000/1,PCMU/8000/1"))
+
+        val mandatoryLine = BaresipNativeBridge.buildAccountLine(
+            creds.copy(extras = creds.extras + (ProtocolCredentials.EXTRA_MEDIA_ENC to "mandatory"))
+        )
+        assertTrue(mandatoryLine.contains("mediaenc=srtp-mandf"))
+
+        val offLine = BaresipNativeBridge.buildAccountLine(
+            creds.copy(extras = creds.extras + (ProtocolCredentials.EXTRA_MEDIA_ENC to "off"))
+        )
+        assertTrue(!offLine.contains("mediaenc="))
 
         val stats = BaresipNativeBridge.parseStatsPayload("opus|4.45|6.25|0.50|38.4|24.1|SRTP")
         assertEquals("OPUS", stats.codec)
@@ -173,7 +184,7 @@ class BaresipDriverTest {
                 transport = "UDP"
             )
         )
-        assertTrue(lineWithDefaultOutbound.contains(";outbound=\"<sip:pbx.example.com:5060;transport=udp;lr>\""))
+        assertTrue(!lineWithDefaultOutbound.contains(";outbound="))
 
         val rtpStats = BaresipNativeBridge.parseStatsPayload("pcmu|4.20|4.00|0.00|64.0|18.0|RTP")
         assertEquals("PCMU", rtpStats.codec)
@@ -213,6 +224,15 @@ class BaresipDriverTest {
             transport = "TCP"
         )
         assertTrue(explicitHostPortAor.startsWith("<sip:1001@pbx.example.com:5080;transport=tcp>"))
+
+        assertEquals(
+            "sip:1001@[2001:db8::1]:5065",
+            com.example.voip.DialplanEngine.buildTargetUri("1001", "2001:db8::1", "5065", "UDP")
+        )
+        assertEquals(
+            "sip:1001@[2001:db8::1]",
+            com.example.voip.DialplanEngine.buildTargetUri("1001", "2001:db8::1", "5060", "UDP")
+        )
     }
 
     @Test

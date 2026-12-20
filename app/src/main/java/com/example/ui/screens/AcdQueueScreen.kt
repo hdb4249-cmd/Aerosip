@@ -269,7 +269,7 @@ fun AcdQueueScreen(
                         value = "—",
                         subtitle = "Target: >90%",
                         icon = Icons.Default.Speed,
-                        color = Color(0xFF10B981)
+                        color = emeraldAccentColor()
                     )
                     WallboardMetricCard(
                         modifier = Modifier.weight(1f),
@@ -468,7 +468,7 @@ fun AcdQueueScreen(
             title = { Text("Select Pause Reason") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PauseReason.values().forEach { reason ->
+                    PauseReason.entries.forEach { reason ->
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()

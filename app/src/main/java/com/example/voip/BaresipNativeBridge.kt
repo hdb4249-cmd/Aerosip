@@ -170,6 +170,7 @@ object BaresipNativeBridge {
         stunServer: String? = null,
         useSrtp: Boolean = true,
         tlsMediaEnc: String = "srtp-mandf",
+        plainMediaEnc: String = "srtp",
         useSipsForTls: Boolean = true,
         quoteStunServer: Boolean = true,
         audioCodecs: List<String>? = null
@@ -211,7 +212,7 @@ object BaresipNativeBridge {
                 val mediaEnc = when (normalizedTransport) {
                     "TLS" -> tlsMediaEnc
                     "WSS" -> "dtls_srtp"
-                    else -> "srtp"
+                    else -> plainMediaEnc
                 }
                 append(";mediaenc=$mediaEnc")
             }
@@ -250,6 +251,10 @@ object BaresipNativeBridge {
         }.ifEmpty { listOf("opus/48000/2", "PCMU/8000/1", "PCMA/8000/1") }
 
         val outboundProxy = extras["outbound_proxy"]?.trim()?.ifBlank { null }
+        val mediaEncMode = extras[ProtocolCredentials.EXTRA_MEDIA_ENC]?.trim()?.lowercase() ?: "optional"
+        val useSrtp = mediaEncMode != "off"
+        val tlsMediaEnc = if (mediaEncMode == "mandatory") "srtp-mandf" else "srtp"
+        val plainMediaEnc = if (mediaEncMode == "mandatory") "srtp-mand" else "srtp"
 
         return buildFormattedAor(
             username = credentials.username,
@@ -259,10 +264,11 @@ object BaresipNativeBridge {
             transport = credentials.transport,
             regInt = regInt,
             outboundProxy = outboundProxy,
-            includeDefaultOutbound = outboundProxy == null,
+            includeDefaultOutbound = false,
             stunServer = stunServer,
-            useSrtp = true,
-            tlsMediaEnc = "srtp-mandf",
+            useSrtp = useSrtp,
+            tlsMediaEnc = tlsMediaEnc,
+            plainMediaEnc = plainMediaEnc,
             useSipsForTls = true,
             quoteStunServer = true,
             audioCodecs = codecs

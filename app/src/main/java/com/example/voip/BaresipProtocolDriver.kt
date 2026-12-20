@@ -49,10 +49,17 @@ internal object BaresipCoreHost {
         return match?.groupValues?.getOrNull(1)?.uppercase() ?: fallback
     }
 
+    private fun resetAttachedDriversStateLocked(excludeDriver: BaresipProtocolDriver? = null) {
+        val toReset = activeDrivers.filter { it !== excludeDriver }
+        toReset.forEach { it.resetOwnStateAfterHostReset() }
+        activeDrivers.removeAll(toReset.toSet())
+    }
+
     fun ensureEngineStartedLocked(
         userAgent: String,
         transport: String,
-        verifyTls: Boolean = true
+        verifyTls: Boolean = true,
+        excludeDriver: BaresipProtocolDriver? = null
     ): Boolean {
         lastActiveTransport = transport
         if (!BaresipNativeBridge.isNativeLibraryLoaded) return false
@@ -65,6 +72,7 @@ internal object BaresipCoreHost {
                 driverByUaPtr.clear()
                 driverByIdentityUri.clear()
                 sessionByCallPtr.clear()
+                resetAttachedDriversStateLocked(excludeDriver)
             } else {
                 try {
                     BaresipNativeBridge.nativeSetTlsVerify(verifyTls)
@@ -257,6 +265,7 @@ internal object BaresipCoreHost {
                     activeVerifyTls = verifyTls
                     driverByUaPtr.clear()
                     driverByIdentityUri.clear()
+                    resetAttachedDriversStateLocked(excludeDriver = null)
                     restarted = true
                 }
             }
@@ -307,7 +316,7 @@ class BaresipProtocolDriver(
             transport = transport,
             regInt = regInt,
             outboundProxy = outboundProxy,
-            includeDefaultOutbound = outboundProxy.isNullOrBlank(),
+            includeDefaultOutbound = false,
             stunServer = stunServer,
             useSrtp = useSrtp,
             tlsMediaEnc = "srtp-mandf",
@@ -406,6 +415,11 @@ class BaresipProtocolDriver(
         }
     }
 
+    internal fun resetOwnStateAfterHostReset() {
+        ownUaPtr = 0L
+        _state.value = RegistrationState.UNREGISTERED
+    }
+
     private fun detachOwnAccountLocked(shutdownIfEmpty: Boolean = true) {
         val prevUa = ownUaPtr
         ownUaPtr = 0L
@@ -442,7 +456,12 @@ class BaresipProtocolDriver(
                 }
 
                 val verifyTls = credentials.extras[ProtocolCredentials.EXTRA_VERIFY_TLS]?.toBooleanStrictOrNull() ?: true
-                val started = BaresipCoreHost.ensureEngineStartedLocked(uaHeader, currentTransport, verifyTls)
+                val started = BaresipCoreHost.ensureEngineStartedLocked(
+                    uaHeader,
+                    currentTransport,
+                    verifyTls,
+                    excludeDriver = this@BaresipProtocolDriver
+                )
                 if (!started) {
                     lastErrorMessage = "Unable to initialize Baresip native SIP engine."
                     _state.value = RegistrationState.FAILED
@@ -579,7 +598,9 @@ class BaresipCallSession(
                 _state.value = CallState.HOLD
             }
             BaresipNativeBridge.CALL_EVENT_REMOTE_RESUMED -> {
-                _state.value = CallState.CONNECTED
+                if (_state.value == CallState.HOLD) {
+                    _state.value = CallState.CONNECTED
+                }
             }
             BaresipNativeBridge.CALL_EVENT_CLOSED -> {
                 if (isRecordingActive) {

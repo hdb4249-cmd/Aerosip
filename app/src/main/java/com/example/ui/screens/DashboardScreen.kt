@@ -32,6 +32,7 @@ import com.example.ui.MainViewModel
 import com.example.ui.theme.AeroMonoFontFamily
 import com.example.ui.theme.amberAccentColor
 import com.example.ui.theme.emeraldAccentColor
+import com.example.ui.theme.violetAccentColor
 import java.util.Locale
 
 @Composable
@@ -241,7 +242,7 @@ fun DashboardScreen(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF10B981)),
+                                .background(Color(0xFF047857)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -856,15 +857,15 @@ fun SipDeviceListItemCard(
     val statusColor = when (account.status) {
         "Registered" -> emerald
         "Registering..." -> amber
-        "Registration Failed" -> Color(0xFFEF4444)
+        "Registration Failed" -> MaterialTheme.colorScheme.error
         else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
     }
 
     val typeBadgeColor = when {
-        account.accountType.contains("TLS", ignoreCase = true) -> Color(0xFF8B5CF6)
+        account.accountType.contains("TLS", ignoreCase = true) -> violetAccentColor()
         account.accountType.contains("WSS", ignoreCase = true) || account.accountType.contains("WebRTC", ignoreCase = true) -> Color(0xFF06B6D4)
         account.accountType.contains("IAX", ignoreCase = true) -> Color(0xFFF97316)
-        account.accountType.contains("XMPP", ignoreCase = true) -> Color(0xFF10B981)
+        account.accountType.contains("XMPP", ignoreCase = true) -> emeraldAccentColor()
         else -> MaterialTheme.colorScheme.primary
     }
 

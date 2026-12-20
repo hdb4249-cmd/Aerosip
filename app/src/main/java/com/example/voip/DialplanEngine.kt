@@ -111,10 +111,14 @@ object DialplanEngine {
         val baseUri = if (normalized.contains("@")) {
             "$scheme:$normalized"
         } else {
-            val hostWithPort = if (cleanPort.isNotBlank() && cleanPort != defaultPort) {
-                "$cleanDomain:$cleanPort"
-            } else {
-                cleanDomain
+            val isRawIpv6 = cleanDomain.count { it == ':' } > 1 && !cleanDomain.startsWith("[")
+            val hasExplicitPort = cleanDomain.contains("]:") || (cleanDomain.count { it == ':' } == 1 && !isRawIpv6)
+            val hostWithPort = when {
+                hasExplicitPort -> cleanDomain
+                isRawIpv6 && cleanPort.isNotBlank() && cleanPort != defaultPort -> "[$cleanDomain]:$cleanPort"
+                isRawIpv6 -> "[$cleanDomain]"
+                cleanPort.isNotBlank() && cleanPort != defaultPort -> "$cleanDomain:$cleanPort"
+                else -> cleanDomain
             }
             "$scheme:$normalized@$hostWithPort"
         }

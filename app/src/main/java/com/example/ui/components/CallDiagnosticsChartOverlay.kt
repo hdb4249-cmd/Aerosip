@@ -124,7 +124,11 @@ fun CallDiagnosticsChartOverlay(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${latestStats.roundTripTimeMs.toInt()}ms RTT • ${String.format(Locale.US, "%.1f", latestStats.jitterMs)}ms Jitter • ${String.format(Locale.US, "%.1f", latestStats.packetLossPct)}% Loss",
+                            text = if (isMeasuring) {
+                                "Measuring RTT • Jitter • Loss"
+                            } else {
+                                "${latestStats.roundTripTimeMs.toInt()}ms RTT • ${String.format(Locale.US, "%.1f", latestStats.jitterMs)}ms Jitter • ${String.format(Locale.US, "%.1f", latestStats.packetLossPct)}% Loss"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.sp,
@@ -160,7 +164,7 @@ fun CallDiagnosticsChartOverlay(
                     ) {
                         DiagnosticSparklineCard(
                             title = "Latency",
-                            valueText = "${latestStats.roundTripTimeMs.toInt()} ms",
+                            valueText = if (isMeasuring) "—" else "${latestStats.roundTripTimeMs.toInt()} ms",
                             values = samples.map { it.roundTripTimeMs },
                             maxAxisValue = 250f,
                             thresholdValue = 150f,
@@ -171,7 +175,7 @@ fun CallDiagnosticsChartOverlay(
                         )
                         DiagnosticSparklineCard(
                             title = "Jitter",
-                            valueText = "${String.format(Locale.US, "%.1f", latestStats.jitterMs)} ms",
+                            valueText = if (isMeasuring) "—" else "${String.format(Locale.US, "%.1f", latestStats.jitterMs)} ms",
                             values = samples.map { it.jitterMs },
                             maxAxisValue = 60f,
                             thresholdValue = 25f,
@@ -182,7 +186,7 @@ fun CallDiagnosticsChartOverlay(
                         )
                         DiagnosticSparklineCard(
                             title = "Packet Loss",
-                            valueText = "${String.format(Locale.US, "%.1f", latestStats.packetLossPct)}%",
+                            valueText = if (isMeasuring) "—" else "${String.format(Locale.US, "%.1f", latestStats.packetLossPct)}%",
                             values = samples.map { it.packetLossPct },
                             maxAxisValue = 5f,
                             thresholdValue = 1f,
