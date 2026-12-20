@@ -269,6 +269,9 @@ class VoipForegroundService : Service() {
             }
 
             ACTION_INCOMING_CALL -> {
+                if (intent.getBooleanExtra(EXTRA_IS_PUSH_TRIGGERED, false) && isCallActive) {
+                    return START_STICKY
+                }
                 cancelPushWakeupTimeout()
                 isIncomingRinging = true
                 isCallActive = false
