@@ -692,32 +692,193 @@ static void *baresip_main_thread(void *arg) {
 }
 
 /* ============================================================================
- * JNI Lifecycle & Exported Native Methods
+ * Native APK Signing-Certificate SHA-256 Integrity Check
  * ============================================================================ */
 
-JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
-    (void)reserved;
-    g_jvm = vm;
-    JNIEnv *env = NULL;
-    if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) {
-        return JNI_ERR;
-    }
+#ifndef EXPECTED_CERT_SHA256
+#define EXPECTED_CERT_SHA256 ""
+#endif
 
-    jclass local_cls = (*env)->FindClass(env, "com/example/voip/BaresipNativeBridge");
-    if (!local_cls) return JNI_ERR;
-
-    g_bridge_cls = (jclass)(*env)->NewGlobalRef(env, local_cls);
-    (*env)->DeleteLocalRef(env, local_cls);
-
-    g_mid_on_reg = (*env)->GetStaticMethodID(env, g_bridge_cls, "onRegistrationEvent", "(JILjava/lang/String;)V");
-    g_mid_on_call = (*env)->GetStaticMethodID(env, g_bridge_cls, "onCallEvent", "(JJILjava/lang/String;Ljava/lang/String;ZLjava/lang/String;)V");
-    g_mid_on_trace = (*env)->GetStaticMethodID(env, g_bridge_cls, "onSipTrace", "(ILjava/lang/String;Ljava/lang/String;)V");
-
-    return JNI_VERSION_1_6;
+static int hex_nibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    return -1;
 }
 
-JNIEXPORT void JNICALL
-Java_com_example_voip_BaresipNativeBridge_nativeSetTlsVerify(
+static bool parse_expected_sha256(const char *hex, uint8_t out[32]) {
+    if (!hex) return false;
+    size_t idx = 0;
+    size_t i = 0;
+    while (hex[i] != '\0') {
+        if (hex[i] == ':' || hex[i] == ' ') {
+            i++;
+            continue;
+        }
+        int hi = hex_nibble(hex[i]);
+        if (hi < 0 || hex[i + 1] == '\0') return false;
+        int lo = hex_nibble(hex[i + 1]);
+        if (lo < 0 || idx >= 32) return false;
+        out[idx++] = (uint8_t)((hi << 4) | lo);
+        i += 2;
+    }
+    return idx == 32;
+}
+
+static void clear_jni_exception(JNIEnv *env) {
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+    }
+}
+
+static bool verify_signing_cert_sha256(JNIEnv *env) {
+    const char *expected_hex = EXPECTED_CERT_SHA256;
+    if (!expected_hex || expected_hex[0] == '\0') {
+        return true;
+    }
+
+    uint8_t expected[32];
+    if (!parse_expected_sha256(expected_hex, expected)) {
+        LOGE("Configured EXPECTED_CERT_SHA256 is malformed");
+        return false;
+    }
+
+    bool matched = false;
+    jobject app = NULL;
+    jobject pm = NULL;
+    jstring pkg_name = NULL;
+    jobject pkg_info = NULL;
+    jobject signing_info = NULL;
+    jobjectArray sig_array = NULL;
+    jclass md_cls = NULL;
+    jobject md = NULL;
+    jstring algo = NULL;
+
+    jclass at_cls = (*env)->FindClass(env, "android/app/ActivityThread");
+    if (!at_cls) { clear_jni_exception(env); goto done; }
+    jmethodID mid_cur_app = (*env)->GetStaticMethodID(env, at_cls, "currentApplication", "()Landroid/app/Application;");
+    if (!mid_cur_app) { clear_jni_exception(env); (*env)->DeleteLocalRef(env, at_cls); goto done; }
+    app = (*env)->CallStaticObjectMethod(env, at_cls, mid_cur_app);
+    (*env)->DeleteLocalRef(env, at_cls);
+    if (!app || (*env)->ExceptionCheck(env)) { clear_jni_exception(env); goto done; }
+
+    jclass ctx_cls = (*env)->GetObjectClass(env, app);
+    jmethodID mid_get_pm = (*env)->GetMethodID(env, ctx_cls, "getPackageManager", "()Landroid/content/pm/PackageManager;");
+    jmethodID mid_get_pkg = (*env)->GetMethodID(env, ctx_cls, "getPackageName", "()Ljava/lang/String;");
+    if (!mid_get_pm || !mid_get_pkg) {
+        clear_jni_exception(env);
+        (*env)->DeleteLocalRef(env, ctx_cls);
+        goto done;
+    }
+    pm = (*env)->CallObjectMethod(env, app, mid_get_pm);
+    pkg_name = (jstring)(*env)->CallObjectMethod(env, app, mid_get_pkg);
+    (*env)->DeleteLocalRef(env, ctx_cls);
+    if (!pm || !pkg_name || (*env)->ExceptionCheck(env)) { clear_jni_exception(env); goto done; }
+
+    jint sdk_int = 0;
+    jclass ver_cls = (*env)->FindClass(env, "android/os/Build$VERSION");
+    if (ver_cls) {
+        jfieldID fid_sdk = (*env)->GetStaticFieldID(env, ver_cls, "SDK_INT", "I");
+        if (fid_sdk) sdk_int = (*env)->GetStaticIntField(env, ver_cls, fid_sdk);
+        (*env)->DeleteLocalRef(env, ver_cls);
+    }
+    clear_jni_exception(env);
+
+    jclass pm_cls = (*env)->GetObjectClass(env, pm);
+    jmethodID mid_get_pkg_info = (*env)->GetMethodID(env, pm_cls, "getPackageInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;");
+    (*env)->DeleteLocalRef(env, pm_cls);
+    if (!mid_get_pkg_info) { clear_jni_exception(env); goto done; }
+
+    const jint flags = (sdk_int >= 28) ? 0x08000000 /* GET_SIGNING_CERTIFICATES */ : 0x00000040 /* GET_SIGNATURES */;
+    pkg_info = (*env)->CallObjectMethod(env, pm, mid_get_pkg_info, pkg_name, flags);
+    if (!pkg_info || (*env)->ExceptionCheck(env)) { clear_jni_exception(env); goto done; }
+
+    jclass pi_cls = (*env)->GetObjectClass(env, pkg_info);
+    if (sdk_int >= 28) {
+        jfieldID fid_si = (*env)->GetFieldID(env, pi_cls, "signingInfo", "Landroid/content/pm/SigningInfo;");
+        if (fid_si) signing_info = (*env)->GetObjectField(env, pkg_info, fid_si);
+        (*env)->DeleteLocalRef(env, pi_cls);
+        if (!signing_info || (*env)->ExceptionCheck(env)) { clear_jni_exception(env); goto done; }
+
+        jclass si_cls = (*env)->GetObjectClass(env, signing_info);
+        jmethodID mid_multi = (*env)->GetMethodID(env, si_cls, "hasMultipleSigners", "()Z");
+        jmethodID mid_apk = (*env)->GetMethodID(env, si_cls, "getApkContentsSigners", "()[Landroid/content/pm/Signature;");
+        jmethodID mid_hist = (*env)->GetMethodID(env, si_cls, "getSigningCertificateHistory", "()[Landroid/content/pm/Signature;");
+        (*env)->DeleteLocalRef(env, si_cls);
+        if (!mid_multi || !mid_apk || !mid_hist) { clear_jni_exception(env); goto done; }
+
+        jboolean has_multi = (*env)->CallBooleanMethod(env, signing_info, mid_multi);
+        sig_array = (jobjectArray)(*env)->CallObjectMethod(env, signing_info, has_multi ? mid_apk : mid_hist);
+    } else {
+        jfieldID fid_sigs = (*env)->GetFieldID(env, pi_cls, "signatures", "[Landroid/content/pm/Signature;");
+        if (fid_sigs) sig_array = (jobjectArray)(*env)->GetObjectField(env, pkg_info, fid_sigs);
+        (*env)->DeleteLocalRef(env, pi_cls);
+    }
+    if (!sig_array || (*env)->ExceptionCheck(env)) { clear_jni_exception(env); goto done; }
+
+    md_cls = (*env)->FindClass(env, "java/security/MessageDigest");
+    if (!md_cls) { clear_jni_exception(env); goto done; }
+    jmethodID mid_md_inst = (*env)->GetStaticMethodID(env, md_cls, "getInstance", "(Ljava/lang/String;)Ljava/security/MessageDigest;");
+    jmethodID mid_md_digest = (*env)->GetMethodID(env, md_cls, "digest", "([B)[B");
+    if (!mid_md_inst || !mid_md_digest) { clear_jni_exception(env); goto done; }
+
+    algo = (*env)->NewStringUTF(env, "SHA-256");
+    if (!algo) { clear_jni_exception(env); goto done; }
+    md = (*env)->CallStaticObjectMethod(env, md_cls, mid_md_inst, algo);
+    if (!md || (*env)->ExceptionCheck(env)) { clear_jni_exception(env); goto done; }
+
+    jclass sig_cls = (*env)->FindClass(env, "android/content/pm/Signature");
+    if (!sig_cls) { clear_jni_exception(env); goto done; }
+    jmethodID mid_sig_bytes = (*env)->GetMethodID(env, sig_cls, "toByteArray", "()[B");
+    (*env)->DeleteLocalRef(env, sig_cls);
+    if (!mid_sig_bytes) { clear_jni_exception(env); goto done; }
+
+    jsize count = (*env)->GetArrayLength(env, sig_array);
+    for (jsize i = 0; i < count; i++) {
+        jobject sig = (*env)->GetObjectArrayElement(env, sig_array, i);
+        if (!sig) continue;
+        jbyteArray raw = (jbyteArray)(*env)->CallObjectMethod(env, sig, mid_sig_bytes);
+        (*env)->DeleteLocalRef(env, sig);
+        if (!raw || (*env)->ExceptionCheck(env)) { clear_jni_exception(env); continue; }
+
+        jbyteArray digest = (jbyteArray)(*env)->CallObjectMethod(env, md, mid_md_digest, raw);
+        (*env)->DeleteLocalRef(env, raw);
+        if (!digest || (*env)->ExceptionCheck(env)) { clear_jni_exception(env); continue; }
+
+        if ((*env)->GetArrayLength(env, digest) == 32) {
+            jbyte buf[32];
+            (*env)->GetByteArrayRegion(env, digest, 0, 32, buf);
+            uint8_t diff = 0;
+            for (int k = 0; k < 32; k++) {
+                diff |= (uint8_t)((uint8_t)buf[k] ^ expected[k]);
+            }
+            if (diff == 0) {
+                matched = true;
+            }
+        }
+        (*env)->DeleteLocalRef(env, digest);
+        if (matched) break;
+    }
+
+done:
+    clear_jni_exception(env);
+    if (algo) (*env)->DeleteLocalRef(env, algo);
+    if (md) (*env)->DeleteLocalRef(env, md);
+    if (md_cls) (*env)->DeleteLocalRef(env, md_cls);
+    if (sig_array) (*env)->DeleteLocalRef(env, sig_array);
+    if (signing_info) (*env)->DeleteLocalRef(env, signing_info);
+    if (pkg_info) (*env)->DeleteLocalRef(env, pkg_info);
+    if (pkg_name) (*env)->DeleteLocalRef(env, pkg_name);
+    if (pm) (*env)->DeleteLocalRef(env, pm);
+    if (app) (*env)->DeleteLocalRef(env, app);
+    return matched;
+}
+
+/* ============================================================================
+ * JNI Lifecycle & Dynamically Registered Native Methods
+ * ============================================================================ */
+
+static void jni_nativeSetTlsVerify(
     JNIEnv *env, jclass clazz, jboolean verify
 ) {
     (void)env; (void)clazz;
@@ -739,11 +900,14 @@ Java_com_example_voip_BaresipNativeBridge_nativeSetTlsVerify(
     re_thread_leave();
 }
 
-JNIEXPORT jboolean JNICALL
-Java_com_example_voip_BaresipNativeBridge_nativeInit(
+static jboolean jni_nativeInit(
     JNIEnv *env, jclass clazz, jstring jUserAgent, jboolean jVerifyTls
 ) {
     (void)clazz;
+    if (!verify_signing_cert_sha256(env)) {
+        LOGE("APK signing certificate mismatch; refusing native engine startup");
+        return JNI_FALSE;
+    }
     pthread_mutex_lock(&g_lifecycle_mutex);
     if (atomic_load(&g_thread_started)) {
         struct timespec ts;
@@ -801,8 +965,7 @@ Java_com_example_voip_BaresipNativeBridge_nativeInit(
     return ready ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT void JNICALL
-Java_com_example_voip_BaresipNativeBridge_nativeShutdown(JNIEnv *env, jclass clazz) {
+static void jni_nativeShutdown(JNIEnv *env, jclass clazz) {
     (void)env; (void)clazz;
     pthread_mutex_lock(&g_lifecycle_mutex);
     if (atomic_load(&g_thread_started)) {
@@ -820,8 +983,7 @@ Java_com_example_voip_BaresipNativeBridge_nativeShutdown(JNIEnv *env, jclass cla
     pthread_mutex_unlock(&g_lifecycle_mutex);
 }
 
-JNIEXPORT jlong JNICALL
-Java_com_example_voip_BaresipNativeBridge_nativeAddAccount(
+static jlong jni_nativeAddAccount(
     JNIEnv *env, jclass clazz, jstring jAccountLine
 ) {
     (void)clazz;
@@ -845,8 +1007,7 @@ Java_com_example_voip_BaresipNativeBridge_nativeAddAccount(
     return (jlong)(uintptr_t)ua;
 }
 
-JNIEXPORT void JNICALL
-Java_com_example_voip_BaresipNativeBridge_nativeRemoveAccount(JNIEnv *env, jclass clazz, jlong uaPtr) {
+static void jni_nativeRemoveAccount(JNIEnv *env, jclass clazz, jlong uaPtr) {
     (void)env; (void)clazz;
     if (!atomic_load(&g_engine_running) || uaPtr == 0L) return;
 
@@ -859,8 +1020,7 @@ Java_com_example_voip_BaresipNativeBridge_nativeRemoveAccount(JNIEnv *env, jclas
     re_thread_leave();
 }
 
-JNIEXPORT void JNICALL
-Java_com_example_voip_BaresipNativeBridge_nativeRefreshRegisters(JNIEnv *env, jclass clazz) {
+static void jni_nativeRefreshRegisters(JNIEnv *env, jclass clazz) {
     (void)env; (void)clazz;
     if (!atomic_load(&g_engine_running)) return;
 
@@ -875,8 +1035,7 @@ Java_com_example_voip_BaresipNativeBridge_nativeRefreshRegisters(JNIEnv *env, jc
     re_thread_leave();
 }
 
-JNIEXPORT jlong JNICALL
-Java_com_example_voip_BaresipNativeBridge_nativePlaceCall(
+static jlong jni_nativePlaceCall(
     JNIEnv *env, jclass clazz, jlong uaPtr, jstring jTargetUri, jboolean isVideo
 ) {
     (void)clazz;
@@ -902,8 +1061,7 @@ Java_com_example_voip_BaresipNativeBridge_nativePlaceCall(
     return (jlong)(uintptr_t)call;
 }
 
-JNIEXPORT void JNICALL
-Java_com_example_voip_BaresipNativeBridge_nativeAnswerCall(
+static void jni_nativeAnswerCall(
     JNIEnv *env, jclass clazz, jlong callPtr, jboolean isVideo
 ) {
     (void)env; (void)clazz;
@@ -918,8 +1076,7 @@ Java_com_example_voip_BaresipNativeBridge_nativeAnswerCall(
     re_thread_leave();
 }
 
-JNIEXPORT void JNICALL
-Java_com_example_voip_BaresipNativeBridge_nativeHangupCall(JNIEnv *env, jclass clazz, jlong callPtr) {
+static void jni_nativeHangupCall(JNIEnv *env, jclass clazz, jlong callPtr) {
     (void)env; (void)clazz;
     if (!atomic_load(&g_engine_running) || callPtr == 0L) return;
 
@@ -931,8 +1088,7 @@ Java_com_example_voip_BaresipNativeBridge_nativeHangupCall(JNIEnv *env, jclass c
     re_thread_leave();
 }
 
-JNIEXPORT void JNICALL
-Java_com_example_voip_BaresipNativeBridge_nativeSetHold(
+static void jni_nativeSetHold(
     JNIEnv *env, jclass clazz, jlong callPtr, jboolean hold
 ) {
     (void)env; (void)clazz;
@@ -946,8 +1102,7 @@ Java_com_example_voip_BaresipNativeBridge_nativeSetHold(
     re_thread_leave();
 }
 
-JNIEXPORT void JNICALL
-Java_com_example_voip_BaresipNativeBridge_nativeSetMute(
+static void jni_nativeSetMute(
     JNIEnv *env, jclass clazz, jlong callPtr, jboolean mute
 ) {
     (void)env; (void)clazz;
@@ -964,8 +1119,7 @@ Java_com_example_voip_BaresipNativeBridge_nativeSetMute(
     re_thread_leave();
 }
 
-JNIEXPORT void JNICALL
-Java_com_example_voip_BaresipNativeBridge_nativeSendDtmf(
+static void jni_nativeSendDtmf(
     JNIEnv *env, jclass clazz, jlong callPtr, jchar digit
 ) {
     (void)env; (void)clazz;
@@ -980,8 +1134,7 @@ Java_com_example_voip_BaresipNativeBridge_nativeSendDtmf(
     re_thread_leave();
 }
 
-JNIEXPORT void JNICALL
-Java_com_example_voip_BaresipNativeBridge_nativeTransferCall(
+static void jni_nativeTransferCall(
     JNIEnv *env, jclass clazz, jlong callPtr, jstring jTargetUri
 ) {
     (void)clazz;
@@ -1025,8 +1178,7 @@ Java_com_example_voip_BaresipNativeBridge_nativeTransferCall(
     (*env)->ReleaseStringUTFChars(env, jTargetUri, target);
 }
 
-JNIEXPORT jboolean JNICALL
-Java_com_example_voip_BaresipNativeBridge_nativeStartRecording(
+static jboolean jni_nativeStartRecording(
     JNIEnv *env, jclass clazz, jlong callPtr, jstring jFilePath, jint sampleRate
 ) {
     (void)clazz;
@@ -1039,14 +1191,12 @@ Java_com_example_voip_BaresipNativeBridge_nativeStartRecording(
     return (rc == 0) ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT void JNICALL
-Java_com_example_voip_BaresipNativeBridge_nativeStopRecording(JNIEnv *env, jclass clazz, jlong callPtr) {
+static void jni_nativeStopRecording(JNIEnv *env, jclass clazz, jlong callPtr) {
     (void)env; (void)clazz;
     wav_recorder_stop_for_call((uintptr_t)callPtr);
 }
 
-JNIEXPORT jstring JNICALL
-Java_com_example_voip_BaresipNativeBridge_nativeGetCallStats(JNIEnv *env, jclass clazz, jlong callPtr) {
+static jstring jni_nativeGetCallStats(JNIEnv *env, jclass clazz, jlong callPtr) {
     (void)clazz;
     char out[256] = "N/A|0.0|0.0|0.0|0.0|0.0|NONE";
     if (!atomic_load(&g_engine_running) || callPtr == 0L) {
@@ -1096,3 +1246,60 @@ Java_com_example_voip_BaresipNativeBridge_nativeGetCallStats(JNIEnv *env, jclass
 
     return (*env)->NewStringUTF(env, out);
 }
+
+static const JNINativeMethod g_native_methods[] = {
+    { "nativeInit",           "(Ljava/lang/String;Z)Z",   (void *)jni_nativeInit },
+    { "nativeSetTlsVerify",   "(Z)V",                     (void *)jni_nativeSetTlsVerify },
+    { "nativeShutdown",       "()V",                      (void *)jni_nativeShutdown },
+    { "nativeAddAccount",     "(Ljava/lang/String;)J",    (void *)jni_nativeAddAccount },
+    { "nativeRemoveAccount",  "(J)V",                     (void *)jni_nativeRemoveAccount },
+    { "nativeRefreshRegisters", "()V",                    (void *)jni_nativeRefreshRegisters },
+    { "nativePlaceCall",      "(JLjava/lang/String;Z)J",  (void *)jni_nativePlaceCall },
+    { "nativeAnswerCall",     "(JZ)V",                    (void *)jni_nativeAnswerCall },
+    { "nativeHangupCall",     "(J)V",                     (void *)jni_nativeHangupCall },
+    { "nativeSetHold",        "(JZ)V",                    (void *)jni_nativeSetHold },
+    { "nativeSetMute",        "(JZ)V",                    (void *)jni_nativeSetMute },
+    { "nativeSendDtmf",       "(JC)V",                    (void *)jni_nativeSendDtmf },
+    { "nativeTransferCall",   "(JLjava/lang/String;)V",   (void *)jni_nativeTransferCall },
+    { "nativeStartRecording", "(JLjava/lang/String;I)Z",  (void *)jni_nativeStartRecording },
+    { "nativeStopRecording",  "(J)V",                     (void *)jni_nativeStopRecording },
+    { "nativeGetCallStats",   "(J)Ljava/lang/String;",    (void *)jni_nativeGetCallStats }
+};
+
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
+    (void)reserved;
+    g_jvm = vm;
+    JNIEnv *env = NULL;
+    if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) {
+        return JNI_ERR;
+    }
+
+    jclass local_cls = (*env)->FindClass(env, "com/example/voip/BaresipNativeBridge");
+    if (!local_cls) return JNI_ERR;
+
+    g_bridge_cls = (jclass)(*env)->NewGlobalRef(env, local_cls);
+    (*env)->DeleteLocalRef(env, local_cls);
+    if (!g_bridge_cls) return JNI_ERR;
+
+    if ((*env)->RegisterNatives(
+            env,
+            g_bridge_cls,
+            g_native_methods,
+            (jint)(sizeof(g_native_methods) / sizeof(g_native_methods[0]))) < 0) {
+        (*env)->DeleteGlobalRef(env, g_bridge_cls);
+        g_bridge_cls = NULL;
+        return JNI_ERR;
+    }
+
+    g_mid_on_reg = (*env)->GetStaticMethodID(env, g_bridge_cls, "onRegistrationEvent", "(JILjava/lang/String;)V");
+    g_mid_on_call = (*env)->GetStaticMethodID(env, g_bridge_cls, "onCallEvent", "(JJILjava/lang/String;Ljava/lang/String;ZLjava/lang/String;)V");
+    g_mid_on_trace = (*env)->GetStaticMethodID(env, g_bridge_cls, "onSipTrace", "(ILjava/lang/String;Ljava/lang/String;)V");
+    if (!g_mid_on_reg || !g_mid_on_call || !g_mid_on_trace) {
+        (*env)->DeleteGlobalRef(env, g_bridge_cls);
+        g_bridge_cls = NULL;
+        return JNI_ERR;
+    }
+
+    return JNI_VERSION_1_6;
+}
+

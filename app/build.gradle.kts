@@ -32,13 +32,24 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+    val expectedPlayCertSha256 = (
+      System.getenv("PLAY_APP_SIGNING_SHA256")
+        ?: (project.findProperty("PLAY_APP_SIGNING_SHA256") as? String)
+        ?: ""
+    ).trim().lowercase().replace(":", "").replace(" ", "")
+      .replace("\\", "").replace("\"", "")
+    buildConfigField("String", "EXPECTED_PLAY_CERT_SHA256", "\"$expectedPlayCertSha256\"")
+
     if (hasPrebuiltBaresip) {
       ndk {
         abiFilters += availablePrebuiltAbis
       }
       externalNativeBuild {
         cmake {
-          arguments += listOf("-DANDROID_STL=c++_static")
+          arguments += listOf(
+            "-DANDROID_STL=c++_static",
+            "-DEXPECTED_CERT_SHA256=$expectedPlayCertSha256"
+          )
         }
       }
     }
@@ -66,6 +77,9 @@ android {
       isMinifyEnabled = true
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      ndk {
+        debugSymbolLevel = "SYMBOL_TABLE"
+      }
       signingConfig = signingConfigs.getByName("release")
     }
     debug {

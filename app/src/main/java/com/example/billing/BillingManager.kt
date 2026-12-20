@@ -647,8 +647,9 @@ class BillingManager(private val context: Context) : PurchasesUpdatedListener {
                 isAutoRenewing = isAutoRenewing,
                 orderId = orderId
             )
-            _entitlement.value = ent
-            _isPremium.value = stillActive
+            val verifiedActive = stillActive && com.example.security.AppIntegrityGuard.isGenuineBuild(context)
+            _entitlement.value = ent.copy(isActive = verifiedActive)
+            _isPremium.value = verifiedActive
         }
     }
 
@@ -688,9 +689,10 @@ class BillingManager(private val context: Context) : PurchasesUpdatedListener {
             isAutoRenewing = isAutoRenew,
             orderId = orderId
         )
-        _entitlement.value = ent
-        _isPremium.value = active
-        return ent
+        val verifiedActive = active && com.example.security.AppIntegrityGuard.isGenuineBuild(context)
+        _entitlement.value = ent.copy(isActive = verifiedActive)
+        _isPremium.value = verifiedActive
+        return ent.copy(isActive = verifiedActive)
     }
 
     fun setGuestMode(isGuest: Boolean) {
@@ -746,8 +748,9 @@ class BillingManager(private val context: Context) : PurchasesUpdatedListener {
 
     fun updatePremiumStatus(isActive: Boolean) {
         val email = normalizeEmail(_googleEmail.value)
-        _isPremium.value = isActive
-        if (!isActive && email.isNotBlank()) {
+        val verifiedActive = isActive && com.example.security.AppIntegrityGuard.isGenuineBuild(context)
+        _isPremium.value = verifiedActive
+        if (!verifiedActive && email.isNotBlank()) {
             clearCachedEntitlementForEmail(email)
             _entitlement.value = SubscriptionEntitlement(email = email)
         }

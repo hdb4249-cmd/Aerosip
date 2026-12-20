@@ -22,17 +22,26 @@ target_include_directories(aerosip_baresip PRIVATE
     "${PREBUILT_DIR}/include/opus"
 )
 
+set(EXPECTED_CERT_SHA256 "" CACHE STRING "Play App Signing certificate SHA-256 (lowercase hex, no colons)")
+
+target_compile_options(aerosip_baresip PRIVATE
+    -O2
+    -fvisibility=hidden
+)
+
 target_compile_definitions(aerosip_baresip PRIVATE
     ANDROID=1
     HAVE_INTTYPES_H=1
     HAVE_PTHREAD=1
     STATIC=1
+    "EXPECTED_CERT_SHA256=\"${EXPECTED_CERT_SHA256}\""
 )
 
-# Enforce Android 15/16 16KB ELF page-size alignment
+# Enforce Android 15/16 16KB ELF page-size alignment and hide imported static symbols
 target_link_options(aerosip_baresip PRIVATE
     "-Wl,-z,max-page-size=16384"
     "-Wl,--gc-sections"
+    "-Wl,--exclude-libs,ALL"
 )
 
 add_library(baresip_static STATIC IMPORTED)

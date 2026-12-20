@@ -455,6 +455,12 @@ class BaresipProtocolDriver(
                     return@withContext
                 }
 
+                if (context != null && !com.example.security.AppIntegrityGuard.isGenuineBuild(context)) {
+                    lastErrorMessage = "Application integrity check failed."
+                    _state.value = RegistrationState.FAILED
+                    return@withContext
+                }
+
                 val verifyTls = credentials.extras[ProtocolCredentials.EXTRA_VERIFY_TLS]?.toBooleanStrictOrNull() ?: true
                 val started = BaresipCoreHost.ensureEngineStartedLocked(
                     uaHeader,
