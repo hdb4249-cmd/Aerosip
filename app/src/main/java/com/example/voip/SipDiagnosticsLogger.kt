@@ -34,11 +34,17 @@ data class SipPacketLog(
 object SipDiagnosticsLogger {
     private const val MAX_LOG_CAPACITY = 250
     private val DIGEST_RESPONSE_REGEX = Regex("""(response\s*=\s*")[^"]+(")""", RegexOption.IGNORE_CASE)
+    private val BEARER_REGEX = Regex("""(Authorization\s*:\s*Bearer\s+)\S+""", RegexOption.IGNORE_CASE)
+    private val AUTH_PASS_REGEX = Regex("""(auth_pass\s*=\s*")[^"]*(")""", RegexOption.IGNORE_CASE)
     private val _logs = MutableStateFlow<List<SipPacketLog>>(emptyList())
     val logs: StateFlow<List<SipPacketLog>> = _logs.asStateFlow()
 
-    internal fun sanitizeSipPayload(raw: String): String =
-        DIGEST_RESPONSE_REGEX.replace(raw.trim(), "$1[REDACTED]$2")
+    internal fun sanitizeSipPayload(raw: String): String {
+        var sanitized = DIGEST_RESPONSE_REGEX.replace(raw.trim(), "$1[REDACTED]$2")
+        sanitized = BEARER_REGEX.replace(sanitized, "$1[REDACTED]")
+        sanitized = AUTH_PASS_REGEX.replace(sanitized, "$1[REDACTED]$2")
+        return sanitized
+    }
 
     private val threadLocalTimeFormat = object : ThreadLocal<SimpleDateFormat>() {
         override fun initialValue(): SimpleDateFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)

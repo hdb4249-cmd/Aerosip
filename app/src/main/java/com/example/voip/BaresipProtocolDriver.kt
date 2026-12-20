@@ -260,44 +260,22 @@ class BaresipProtocolDriver(
             stunServer: String? = null,
             useSrtp: Boolean = true,
             regInt: Int = 300
-        ): String {
-            val cleanUser = username.trim()
-            val hostPort = BaresipNativeBridge.formatHostPort(server, port)
-            val normalizedTransport = transport.trim().uppercase().ifBlank { "UDP" }
-            val transportParam = when (normalizedTransport) {
-                "TCP" -> "tcp"
-                "TLS" -> "tls"
-                "WSS" -> "wss"
-                "WS" -> "ws"
-                else -> "udp"
-            }
-            val escapedUser = cleanUser.replace("\\", "\\\\").replace("\"", "\\\"")
-            val escapedPass = password.replace("\\", "\\\\").replace("\"", "\\\"")
-            return buildString {
-                append("<sip:$cleanUser@$hostPort;transport=$transportParam>")
-                append(";auth_user=\"").append(escapedUser).append("\"")
-                if (password.isNotEmpty()) {
-                    append(";auth_pass=\"").append(escapedPass).append("\"")
-                }
-                if (!outboundProxy.isNullOrBlank()) {
-                    val proxy = outboundProxy.trim()
-                    append(";outbound=\"<sip:$proxy;transport=$transportParam;lr>\"")
-                }
-                append(";regint=${regInt.coerceIn(60, 7200)}")
-                if (useSrtp) {
-                    val enc = when (normalizedTransport) {
-                        "TLS" -> "srtp-mand"
-                        "WSS" -> "dtls_srtp"
-                        else -> "srtp"
-                    }
-                    append(";mediaenc=$enc")
-                }
-                if (!stunServer.isNullOrBlank()) {
-                    val stun = stunServer.trim().removePrefix("stun:")
-                    append(";medianat=ice;stunserver=stun:$stun")
-                }
-            }
-        }
+        ): String = BaresipNativeBridge.buildFormattedAor(
+            username = username,
+            password = password,
+            server = server,
+            port = port,
+            transport = transport,
+            regInt = regInt,
+            outboundProxy = outboundProxy,
+            includeDefaultOutbound = false,
+            stunServer = stunServer,
+            useSrtp = useSrtp,
+            tlsMediaEnc = "srtp-mand",
+            useSipsForTls = false,
+            quoteStunServer = false,
+            audioCodecs = null
+        )
     }
 
     private val _state = MutableStateFlow(RegistrationState.UNREGISTERED)
@@ -420,7 +398,7 @@ class BaresipProtocolDriver(
                     return@withContext
                 }
 
-                val verifyTls = credentials.extras["verify_tls"]?.toBooleanStrictOrNull() ?: true
+                val verifyTls = credentials.extras[ProtocolCredentials.EXTRA_VERIFY_TLS]?.toBooleanStrictOrNull() ?: true
                 val started = BaresipCoreHost.ensureEngineStartedLocked(uaHeader, currentTransport, verifyTls)
                 if (!started) {
                     lastErrorMessage = "Unable to initialize Baresip native SIP engine."
@@ -550,7 +528,7 @@ class BaresipCallSession(
                 _state.value = CallState.CONNECTED
             }
             BaresipNativeBridge.CALL_EVENT_REMOTE_HOLD -> {
-                _state.value = CallState.RECONNECTING
+                _state.value = CallState.HOLD
             }
             BaresipNativeBridge.CALL_EVENT_REMOTE_RESUMED -> {
                 _state.value = CallState.CONNECTED

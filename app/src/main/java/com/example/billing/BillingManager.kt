@@ -217,7 +217,11 @@ class BillingManager(private val context: Context) : PurchasesUpdatedListener {
         try {
             billingClient = BillingClient.newBuilder(context)
                 .setListener(this)
-                .enablePendingPurchases()
+                .enablePendingPurchases(
+                    PendingPurchasesParams.newBuilder()
+                        .enableOneTimeProducts()
+                        .build()
+                )
                 .build()
 
             connectToPlayBilling()
@@ -285,8 +289,9 @@ class BillingManager(private val context: Context) : PurchasesUpdatedListener {
             .setProductList(productList)
             .build()
 
-        client.queryProductDetailsAsync(params) { billingResult, detailsList ->
+        client.queryProductDetailsAsync(params) { billingResult, productDetailsResult ->
             if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
+                val detailsList = productDetailsResult.productDetailsList
                 detailsList.forEach { details ->
                     val formatted = details.subscriptionOfferDetails
                         ?.firstOrNull()
@@ -487,7 +492,8 @@ class BillingManager(private val context: Context) : PurchasesUpdatedListener {
             .build()
 
         val activityRef = WeakReference(activity)
-        client.queryProductDetailsAsync(params) { billingResult, productDetailsList ->
+        client.queryProductDetailsAsync(params) { billingResult, productDetailsResult ->
+            val productDetailsList = productDetailsResult.productDetailsList
             if (billingResult.responseCode == BillingClient.BillingResponseCode.OK && productDetailsList.isNotEmpty()) {
                 val productDetails = productDetailsList[0]
                 val offerToken = productDetails.subscriptionOfferDetails?.getOrNull(0)?.offerToken.orEmpty()

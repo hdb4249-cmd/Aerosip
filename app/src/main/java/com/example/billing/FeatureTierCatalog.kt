@@ -118,7 +118,7 @@ object FeatureTierCatalog {
         MonetizedFeatureSpec(
             id = "call_forwarding_custom_ua",
             title = "Call Forwarding & Custom User-Agent",
-            description = "Automatic incoming SIP REFER forwarding and custom header branding.",
+            description = "Automatic incoming SIP 302 Moved Temporarily forwarding and custom header branding.",
             freeRule = "Locked",
             proRule = "Unlocked",
             tier = FeatureTier.PRO_ONLY

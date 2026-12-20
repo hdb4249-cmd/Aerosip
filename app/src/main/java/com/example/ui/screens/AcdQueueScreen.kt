@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.MainViewModel
 import com.example.voip.acd.*
 
@@ -38,9 +39,9 @@ fun AcdQueueScreen(
         viewModel.navigateBack()
     }
 
-    val agent by AcdQueueManager.agent.collectAsState()
-    val queues by AcdQueueManager.queues.collectAsState()
-    val waitingCallers by AcdQueueManager.waitingCallers.collectAsState()
+    val agent by AcdQueueManager.agent.collectAsStateWithLifecycle()
+    val queues by AcdQueueManager.queues.collectAsStateWithLifecycle()
+    val waitingCallers by AcdQueueManager.waitingCallers.collectAsStateWithLifecycle()
 
     var showPauseDialog by remember { mutableStateOf(false) }
 
@@ -93,7 +94,7 @@ fun AcdQueueScreen(
                                     .background(Color(0xFF10B981))
                             )
                             Text(
-                                text = "Live Sync",
+                                text = "PREVIEW",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF10B981)
@@ -264,7 +265,7 @@ fun AcdQueueScreen(
                     WallboardMetricCard(
                         modifier = Modifier.weight(1f),
                         title = "SLA Target",
-                        value = "94%",
+                        value = "—",
                         subtitle = "Target: >90%",
                         icon = Icons.Default.Speed,
                         color = Color(0xFF10B981)
@@ -273,7 +274,7 @@ fun AcdQueueScreen(
                         modifier = Modifier.weight(1f),
                         title = "Calls Handled",
                         value = "${agent.callsHandledToday}",
-                        subtitle = "Avg: 3m 05s",
+                        subtitle = "Avg: —",
                         icon = Icons.AutoMirrored.Filled.PhoneCallback,
                         color = MaterialTheme.colorScheme.primary
                     )

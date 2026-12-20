@@ -1016,19 +1016,8 @@ fun SipDeviceListItemCard(
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val isDefaultOutbound = viewModel.defaultOutboundAccountId == account.id
-                    IconButton(
-                        onClick = { viewModel.setDefaultOutboundAccount(account.id) },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("dashboard_set_default_line_${account.id}")
-                    ) {
-                        Icon(
-                            imageVector = if (isDefaultOutbound) Icons.Default.RadioButtonChecked else Icons.Default.RadioButtonUnchecked,
-                            contentDescription = "Set active outbound device",
-                            tint = if (isDefaultOutbound) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    var showMenu by remember(account.id) { mutableStateOf(false) }
+                    var showDeleteConfirm by remember(account.id) { mutableStateOf(false) }
 
                     Switch(
                         checked = account.isActiveRegistration,
@@ -1039,33 +1028,66 @@ fun SipDeviceListItemCard(
                             checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                             checkedTrackColor = MaterialTheme.colorScheme.primary
                         ),
-                        modifier = Modifier.scale(0.75f)
+                        modifier = Modifier.scale(0.8f)
                     )
 
-                    IconButton(
-                        onClick = onEditClick,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "Edit device",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    var showDeleteConfirm by remember(account.id) { mutableStateOf(false) }
-
-                    IconButton(
-                        onClick = { showDeleteConfirm = true },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = "Delete device",
-                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.75f),
-                            modifier = Modifier.size(18.dp)
-                        )
+                    Box {
+                        IconButton(
+                            onClick = { showMenu = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("dashboard_line_menu_${account.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "More line actions",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showMenu,
+                            onDismissRequest = { showMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (isDefaultOutbound) "Default Outbound (Active)" else "Set as Default Outbound")
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isDefaultOutbound) Icons.Default.RadioButtonChecked else Icons.Default.RadioButtonUnchecked,
+                                        contentDescription = null,
+                                        tint = if (isDefaultOutbound) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    viewModel.setDefaultOutboundAccount(account.id)
+                                },
+                                modifier = Modifier.testTag("dashboard_set_default_line_${account.id}")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Edit Device") },
+                                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    onEditClick()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete Device", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    showDeleteConfirm = true
+                                }
+                            )
+                        }
                     }
 
                     if (showDeleteConfirm) {

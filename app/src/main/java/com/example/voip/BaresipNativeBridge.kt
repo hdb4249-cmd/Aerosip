@@ -156,27 +156,89 @@ object BaresipNativeBridge {
     }
 
     /**
-     * Builds a Baresip account line (RFC 3261 AOR + auth + transport + NAT + BSD codecs).
+     * Single shared builder for Baresip account lines (RFC 3261 AOR + auth + transport + NAT + codecs).
      */
-    internal fun buildAccountLine(credentials: ProtocolCredentials): String {
-        val user = credentials.username.trim()
-        val hostPort = formatHostPort(credentials.domain, credentials.port)
-        val transport = credentials.transport.trim().uppercase().ifBlank { "UDP" }
-        val extras = credentials.extras
-
-        val transportParam = when (transport) {
+    internal fun buildFormattedAor(
+        username: String,
+        password: String,
+        server: String,
+        port: Int,
+        transport: String = "UDP",
+        regInt: Int = 300,
+        outboundProxy: String? = null,
+        includeDefaultOutbound: Boolean = false,
+        stunServer: String? = null,
+        useSrtp: Boolean = true,
+        tlsMediaEnc: String = "srtp-mandf",
+        useSipsForTls: Boolean = true,
+        quoteStunServer: Boolean = true,
+        audioCodecs: List<String>? = null
+    ): String {
+        val cleanUser = username.trim()
+        val hostPort = formatHostPort(server, port)
+        val normalizedTransport = transport.trim().uppercase().ifBlank { "UDP" }
+        val transportParam = when (normalizedTransport) {
             "TCP" -> "tcp"
             "TLS" -> "tls"
             "WSS" -> "wss"
             "WS" -> "ws"
             else -> "udp"
         }
-        val scheme = if (transport == "TLS") "sips" else "sip"
+        val scheme = if (normalizedTransport == "TLS" && useSipsForTls) "sips" else "sip"
+        val escapedUser = escapeParam(cleanUser)
+        val escapedPass = escapeParam(password)
+
+        return buildString {
+            append("<$scheme:$cleanUser@$hostPort;transport=$transportParam>")
+            append(";auth_user=\"$escapedUser\"")
+            if (password.isNotEmpty()) {
+                append(";auth_pass=\"$escapedPass\"")
+            }
+            when {
+                !outboundProxy.isNullOrBlank() -> {
+                    val proxy = outboundProxy.trim()
+                    append(";outbound=\"<$scheme:$proxy;transport=$transportParam;lr>\"")
+                }
+                includeDefaultOutbound -> {
+                    append(";outbound=\"<$scheme:$hostPort;transport=$transportParam>\"")
+                }
+            }
+            append(";regint=${regInt.coerceIn(60, 7200)}")
+            if (useSrtp) {
+                val mediaEnc = when (normalizedTransport) {
+                    "TLS" -> tlsMediaEnc
+                    "WSS" -> "dtls_srtp"
+                    else -> "srtp"
+                }
+                append(";mediaenc=$mediaEnc")
+            }
+            if (!stunServer.isNullOrBlank()) {
+                val stun = stunServer.trim().removePrefix("stun:")
+                if (quoteStunServer) {
+                    append(";medianat=ice;stunserver=\"stun:${escapeParam(stun)}\"")
+                } else {
+                    append(";medianat=ice;stunserver=stun:$stun")
+                }
+            }
+            if (!audioCodecs.isNullOrEmpty()) {
+                append(";audio_codecs=${audioCodecs.joinToString(",")}")
+            }
+        }
+    }
+
+    /**
+     * Builds a Baresip account line (RFC 3261 AOR + auth + transport + NAT + BSD codecs).
+     */
+    internal fun buildAccountLine(credentials: ProtocolCredentials): String {
+        val extras = credentials.extras
         val regInt = extras["register_expires"]?.toIntOrNull()?.coerceIn(60, 7200) ?: 300
         val stunEnabled = extras["stun_enabled"]?.toBooleanStrictOrNull() ?: true
-        val stunServer = extras["stun_server"]?.trim()?.ifBlank { null } ?: "stun.l.google.com:19302"
+        val stunServer = if (stunEnabled) {
+            extras["stun_server"]?.trim()?.ifBlank { null } ?: "stun.l.google.com:19302"
+        } else {
+            null
+        }
         val enabledCodecsCsv = extras["enabled_codecs"]?.lowercase() ?: "opus,pcmu,pcma,g722"
-
         val codecs = buildList {
             if (enabledCodecsCsv.contains("opus")) add("opus/48000/2")
             if (enabledCodecsCsv.contains("g722")) add("G722/16000/1")
@@ -184,26 +246,21 @@ object BaresipNativeBridge {
             if (enabledCodecsCsv.contains("pcma") || enabledCodecsCsv.contains("g711a")) add("PCMA/8000/1")
         }.ifEmpty { listOf("opus/48000/2", "PCMU/8000/1", "PCMA/8000/1") }
 
-        val mediaEnc = when (transport) {
-            "TLS" -> "srtp-mandf"
-            "WSS" -> "dtls_srtp"
-            else -> "srtp"
-        }
-
-        return buildString {
-            append("<$scheme:$user@$hostPort;transport=$transportParam>")
-            append(";auth_user=\"${escapeParam(user)}\"")
-            if (credentials.password.isNotEmpty()) {
-                append(";auth_pass=\"${escapeParam(credentials.password)}\"")
-            }
-            append(";outbound=\"<$scheme:$hostPort;transport=$transportParam>\"")
-            append(";regint=$regInt")
-            append(";mediaenc=$mediaEnc")
-            if (stunEnabled) {
-                append(";medianat=ice;stunserver=\"stun:${escapeParam(stunServer)}\"")
-            }
-            append(";audio_codecs=${codecs.joinToString(",")}")
-        }
+        return buildFormattedAor(
+            username = credentials.username,
+            password = credentials.password,
+            server = credentials.domain,
+            port = credentials.port,
+            transport = credentials.transport,
+            regInt = regInt,
+            includeDefaultOutbound = true,
+            stunServer = stunServer,
+            useSrtp = true,
+            tlsMediaEnc = "srtp-mandf",
+            useSipsForTls = true,
+            quoteStunServer = true,
+            audioCodecs = codecs
+        )
     }
 
     /**

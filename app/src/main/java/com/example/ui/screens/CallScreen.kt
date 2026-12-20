@@ -137,9 +137,9 @@ fun CallOverlayScreen(
                 if (call.isReconnecting) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Surface(
-                        color = Color(0xFFF59E0B).copy(alpha = 0.16f),
+                        color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f),
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.65f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)),
                         modifier = Modifier.testTag("call_reconnecting_badge")
                     ) {
                         Row(
@@ -150,13 +150,13 @@ fun CallOverlayScreen(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(14.dp),
                                 strokeWidth = 2.dp,
-                                color = Color(0xFFF59E0B)
+                                color = MaterialTheme.colorScheme.tertiary
                             )
                             Text(
                                 text = "RECONNECTING NETWORK...",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFFF59E0B),
+                                color = MaterialTheme.colorScheme.tertiary,
                                 maxLines = 1
                             )
                         }
@@ -363,7 +363,7 @@ fun CallOverlayScreen(
                                 Text(
                                     text = if (call.isOnHold) "ON HOLD" else "CONNECTED",
                                     style = MaterialTheme.typography.bodyLarge,
-                                    color = if (call.isOnHold) Color(0xFFFF9800) else Color(0xFF4CAF50),
+                                    color = if (call.isOnHold) MaterialTheme.colorScheme.tertiary else Color(0xFF15803D),
                                     fontWeight = FontWeight.Bold
                                 )
                                 if (call.isRecording) {
@@ -938,13 +938,13 @@ private fun VideoCallStage(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "HD Video Stream Negotiated ($resolutionLabel)",
+                        text = "Audio-Only SIP Session (Remote Video Inactive)",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color(0xFFE2E8F0)
                     )
                     Text(
-                        text = "RTP/SRTP • VP8 / H.264",
+                        text = "Local preview available • Requested $resolutionLabel",
                         fontSize = 10.sp,
                         color = Color(0xFF94A3B8)
                     )

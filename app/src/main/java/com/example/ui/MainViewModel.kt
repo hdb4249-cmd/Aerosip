@@ -865,7 +865,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "keepalive_udp" to keepAliveUDP.toString(),
             "keepalive_tcp" to keepAliveTCP.toString(),
             "register_expires" to refreshInterval.toString(),
-            "verify_tls_certs" to verifyTlsCertificates.toString(),
+            ProtocolCredentials.EXTRA_VERIFY_TLS to verifyTlsCertificates.toString(),
             "echo_cancellation" to echoCancellation.toString(),
             "audio_gain" to audioGain.toString(),
             "enabled_codecs" to enabledCodecsCsv,
@@ -1156,6 +1156,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             session.state.collect { sessionState ->
                 withContext(Dispatchers.Main) {
                     when (sessionState) {
+                        CallState.HOLD -> {
+                            activeCall = activeCall.copy(isOnHold = true, isReconnecting = false)
+                        }
                         CallState.RECONNECTING -> {
                             callStateMachine.tryApply(CallLifecycleEvent.PeerConnectionInterrupted)
                             activeCall = activeCall.copy(isReconnecting = true)
@@ -1179,8 +1182,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 if (callRecordingEnabled && callRecordingAutoStart && isPremiumActive && !activeCall.isRecording) {
                                     toggleRecordCall()
                                 }
-                            } else if (activeCall.isReconnecting) {
-                                activeCall = activeCall.copy(isReconnecting = false)
+                            } else if (activeCall.isReconnecting || activeCall.isOnHold) {
+                                activeCall = activeCall.copy(isReconnecting = false, isOnHold = false)
                             }
                         }
                         CallState.DISCONNECTED -> {
@@ -1446,6 +1449,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 callStateMachine.tryApply(CallLifecycleEvent.RemoteRinging)
                                 activeCall = activeCall.copy(state = "Ringing")
                             }
+                            CallState.HOLD -> {
+                                activeCall = activeCall.copy(isOnHold = true, isReconnecting = false)
+                            }
                             CallState.RECONNECTING -> {
                                 callStateMachine.tryApply(CallLifecycleEvent.PeerConnectionInterrupted)
                                 activeCall = activeCall.copy(isReconnecting = true)
@@ -1468,8 +1474,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                         callerNumber = activeCall.number,
                                         isVideo = activeCall.isVideoCall
                                     )
-                                } else if (activeCall.isReconnecting) {
-                                    activeCall = activeCall.copy(isReconnecting = false)
+                                } else if (activeCall.isReconnecting || activeCall.isOnHold) {
+                                    activeCall = activeCall.copy(isReconnecting = false, isOnHold = false)
                                 }
                             }
                             CallState.DISCONNECTED -> handleCallTermination(isMissed = false)
@@ -1961,13 +1967,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.Main) {
                     if (activeCallSession !== session) return@withContext
                     when (sessionState) {
+                        CallState.HOLD -> {
+                            activeCall = activeCall.copy(isOnHold = true, isReconnecting = false)
+                        }
                         CallState.RECONNECTING -> {
                             callStateMachine.tryApply(CallLifecycleEvent.PeerConnectionInterrupted)
                             activeCall = activeCall.copy(isReconnecting = true)
                         }
                         CallState.CONNECTED -> {
-                            if (activeCall.isReconnecting) {
-                                activeCall = activeCall.copy(isReconnecting = false)
+                            if (activeCall.isReconnecting || activeCall.isOnHold) {
+                                activeCall = activeCall.copy(isReconnecting = false, isOnHold = false)
                             }
                         }
                         CallState.DISCONNECTED -> {

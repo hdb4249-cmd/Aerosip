@@ -31,7 +31,11 @@ data class ProtocolCredentials(
     val port: Int,
     val transport: String,
     val extras: Map<String, String> = emptyMap()
-)
+) {
+    companion object {
+        const val EXTRA_VERIFY_TLS = "verify_tls_certs"
+    }
+}
 
 data class CallQualityStats(
     val codec: String = "Opus (48kHz HD)",
@@ -67,5 +71,5 @@ interface CallSession {
 }
 
 enum class CallState {
-    IDLE, CALLING, RINGING, CONNECTED, RECONNECTING, DISCONNECTED
+    IDLE, CALLING, RINGING, CONNECTED, HOLD, RECONNECTING, DISCONNECTED
 }

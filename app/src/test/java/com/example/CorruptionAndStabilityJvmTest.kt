@@ -681,12 +681,23 @@ class CorruptionAndStabilityJvmTest {
             )
         )
         assertEquals(
-            "Incoming ring / keep-alive without active mic capture uses phoneCall type only",
+            "Incoming ring without active mic capture uses phoneCall type only",
             phoneOnly,
             com.example.voip.VoipForegroundService.resolveForegroundServiceType(
                 needsMicrophone = false,
                 hasRecordAudioPermission = true,
-                sdkInt = 34
+                sdkInt = 34,
+                isCallFlow = true
+            )
+        )
+        assertEquals(
+            "Keep-alive and push wake-up without active call use specialUse on API 34+",
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            com.example.voip.VoipForegroundService.resolveForegroundServiceType(
+                needsMicrophone = false,
+                hasRecordAudioPermission = true,
+                sdkInt = 34,
+                isCallFlow = false
             )
         )
     }

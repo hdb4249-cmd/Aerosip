@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.os.Build
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -82,7 +83,9 @@ fun AeroSipLogo(
         Box(
             modifier = Modifier
                 .fillMaxSize(0.7f)
-                .blur(24.dp)
+                .let { mod ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) mod.blur(24.dp) else mod
+                }
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
@@ -208,7 +211,7 @@ fun SplashScreen(
     LaunchedEffect(Unit) {
         progressAnim.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 1450, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing)
         )
         onAnimationFinished()
     }

@@ -13,7 +13,7 @@ object InitialDataSeeder {
         if (currentAccounts.isEmpty()) {
             val defaultAccounts = listOf(
                 SipAccount(
-                    name = "Primary Line 1",
+                    name = "Primary Line 1 (Template — Edit)",
                     username = "1001",
                     password = "",
                     domain = "sip.aerosip.com",
@@ -26,7 +26,7 @@ object InitialDataSeeder {
                     accountType = "SIP (UDP/TCP)"
                 ),
                 SipAccount(
-                    name = "Office Trunk WSS",
+                    name = "Office Trunk WSS (Template — Edit)",
                     username = "2001",
                     password = "",
                     domain = "wss.aerosip.com",
@@ -39,7 +39,7 @@ object InitialDataSeeder {
                     accountType = "WSS (WebRTC/SIP-over-WS)"
                 ),
                 SipAccount(
-                    name = "Secure TLS Line",
+                    name = "Secure TLS Line (Template — Edit)",
                     username = "3001",
                     password = "",
                     domain = "tls.aerosip.com",

@@ -74,9 +74,10 @@ object VoipNetworkDiagnostics {
                 DatagramSocket().use { socket ->
                     socket.soTimeout = 1800
                     val target = InetSocketAddress(resolvedIp, port.coerceIn(1, 65535))
+                    val localIp = SipWssDriver.resolveLocalIpv4Address().ifBlank { "127.0.0.1" }
                     val optionsBytes = (
                         "OPTIONS sip:$cleanHost:$port SIP/2.0\r\n" +
-                            "Via: SIP/2.0/UDP 0.0.0.0:5060;rport;branch=z9hG4bK-probe-${System.currentTimeMillis()}\r\n" +
+                            "Via: SIP/2.0/UDP $localIp:5060;rport;branch=z9hG4bK-probe-${System.currentTimeMillis()}\r\n" +
                             "From: <sip:probe@$cleanHost>;tag=probe\r\n" +
                             "To: <sip:$cleanHost>\r\n" +
                             "Call-ID: probe-${System.currentTimeMillis()}@aerosip\r\n" +
@@ -245,8 +246,17 @@ object VoipNetworkDiagnostics {
     suspend fun probeStunBinding(stunHostPort: String = "stun.l.google.com:19302"): StunProbeResult =
         withContext(Dispatchers.IO) {
             val clean = stunHostPort.trim().ifBlank { "stun.l.google.com:19302" }
-            val host = clean.substringBefore(":")
-            val port = clean.substringAfter(":", "19302").toIntOrNull() ?: 19302
+            val (host, port) = when {
+                clean.startsWith("[") && clean.contains("]") -> {
+                    val closingIdx = clean.indexOf(']')
+                    val ipv6Host = clean.substring(1, closingIdx)
+                    val portStr = clean.substring(closingIdx + 1).removePrefix(":")
+                    ipv6Host to (portStr.toIntOrNull()?.coerceIn(1, 65535) ?: 19302)
+                }
+                clean.count { it == ':' } > 1 -> clean to 19302
+                clean.contains(":") -> clean.substringBefore(":") to (clean.substringAfter(":").toIntOrNull()?.coerceIn(1, 65535) ?: 19302)
+                else -> clean to 19302
+            }
             val start = System.currentTimeMillis()
             try {
                 val address = InetAddress.getByName(host)

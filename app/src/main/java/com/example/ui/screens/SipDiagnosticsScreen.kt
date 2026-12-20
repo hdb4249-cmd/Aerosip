@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.MainViewModel
 import com.example.voip.SipDiagnosticsLogger
 import com.example.voip.SipDirection
@@ -47,7 +48,7 @@ fun SipDiagnosticsScreen(
     }
 
     val context = LocalContext.current
-    val packetLogs by SipDiagnosticsLogger.logs.collectAsState()
+    val packetLogs by SipDiagnosticsLogger.logs.collectAsStateWithLifecycle()
     var selectedFilter by remember { mutableStateOf("All") }
     var searchQuery by remember { mutableStateOf("") }
     var expandedPacketId by remember { mutableStateOf<String?>(null) }
@@ -345,7 +346,7 @@ fun PacketLogCard(
                 Text(
                     text = log.formattedTime,
                     fontSize = 11.sp,
-                    color = Color.Gray,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontFamily = FontFamily.Monospace
                 )
             }

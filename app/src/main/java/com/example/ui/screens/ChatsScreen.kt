@@ -153,7 +153,7 @@ fun ChatsScreen(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(threads) { thread ->
+                items(threads, key = { it.id }) { thread ->
                     ThreadListItem(
                         thread = thread,
                         onClick = { selectedThreadId = thread.id }
@@ -225,8 +225,14 @@ fun ChatsScreen(
                     .padding(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(activeThread.initialMessages) { msg ->
-                    BubbleBox(msg = msg)
+                items(
+                    count = activeThread.initialMessages.size,
+                    key = { index ->
+                        val msg = activeThread.initialMessages[index]
+                        "${index}_${msg.timeLabel}_${msg.sender}"
+                    }
+                ) { index ->
+                    BubbleBox(msg = activeThread.initialMessages[index])
                 }
             }
 

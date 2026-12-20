@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
@@ -137,7 +138,8 @@ fun AdBannerBar(
                 AndroidView(
                     modifier = Modifier
                         .wrapContentWidth(Alignment.CenterHorizontally)
-                        .height(50.dp),
+                        .height(50.dp)
+                        .alpha(if (liveAdLoaded) 1f else 0f),
                     factory = { ctx ->
                         try {
                             AdView(ctx).apply {

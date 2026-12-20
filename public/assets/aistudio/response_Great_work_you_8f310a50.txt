@@ -1,0 +1,157 @@
+art 1 — Critical Bugs, Security & Play Store Blockers
+1. CRITICAL (Google Play Hard Reject) — Play Billing Library 6.2.1 Is Blocked
+File: gradle/libs.versions.toml (billingKtx = "6.2.1") & app/src/main/java/com/example/billing/BillingManager.kt (setupBillingClient)
+Problem: Google Play's Billing Library 7 deadline passed on August 31, 2026 (extension expired November 1, 2026)[1]. New apps and updates must use Billing Library 8.0.0+ (latest is 9.2.1, released Dec 8, 2026)[2][3]. In addition, enablePendingPurchases() with no parameters was removed in Billing 8+[4].
+Fix:
+In gradle/libs.versions.toml: update billingKtx = "8.0.0" (or "9.2.1").
+In BillingManager.kt (setupBillingClient):
+Kotlin
+val pendingParams = PendingPurchasesParams.newBuilder()
+    .enableOneTimeProducts()
+    .build()
+billingClient = BillingClient.newBuilder(context)
+    .setListener(this)
+    .enablePendingPurchases(pendingParams)
+    .build()
+Also in BillingManager.kt: computeValidity() assumes fixed 30/365-day cycles in client prefs instead of reading real server-verified expiryTimeMillis from the Google Play Developer API (purchases.subscriptionsv2.get). Plan a lightweight backend verifier before scaling paid subscriptions.
+2. CRITICAL (Fresh-Clone & Unsigned Release Build Break) — Signing Configs Are Unguarded
+File: app/build.gradle.kts (signingConfigs and buildTypes)
+Current Code:
+Kotlin
+create("release") { ... storeFile = file(keystorePath) ... }
+create("debugConfig") { storeFile = file("${rootDir}/debug.keystore") ... }
+...
+release { signingConfig = signingConfigs.getByName("release") }
+debug { signingConfig = signingConfigs.getByName("debugConfig") }
+Problem: This reverted back to unconditionally assigning debugConfig and release, so fresh clones without debug.keystore fail assembleDebug, and CI/local builds without my-upload-key.jks + passwords fail assembleRelease.
+Fix: Wrap both create(...) and signingConfig = ... with if (customDebugKeystore.exists()) and if (hasReleaseSigning).
+Also in app/build.gradle.kts & gradle/libs.versions.toml:
+applicationId = "com.aistudio.aerosip.ndqywa" — change to your permanent Play Store ID before your first upload.
+Upgrade outdated libraries: okhttp = "4.10.0" → "4.12.0"+, composeBom = "2024.09.00" → latest stable Compose BOM, and plan migration off legacy play-services-auth = "21.2.0" to Android Credential Manager.
+In app/proguard-rules.pro: remove the unused Moshi -keep rules (Moshi is commented out in app/build.gradle.kts).
+3. CRITICAL (6 Security Advisories in libre) — Upgrade RE_TAG to v4.14.0
+File: scripts/build_baresip_android.sh
+Current Code:
+Bash
+RE_TAG="${RE_TAG:-${RE_VERSION:-v4.13.0}}"
+Problem: baresip/re released v4.14.0 on Dec 9, 2026, fixing 6 security advisories (GHSA-mx42-5mhg-xqhv, GHSA-mwj2-vwrx-5qvm, GHSA-rhf8-6q7v-jwgc, GHSA-84rg-qrg9-xc4c, GHSA-8453-rw9w-vjqc, GHSA-5c2h-vmpx-gjjc)[5].
+Fix: Change RE_TAG default to v4.14.0 (keep BARESIP_TAG at v4.13.0[6] or verify latest baresip tag with git ls-remote --tags --refs https://github.com/baresip/baresip.git | tail -n 5).
+4. CRITICAL (C Compile Error + Android 14–16 TLS Bug + Stereo Recording Bug) — baresip_jni.c
+File: app/src/main/cpp/baresip_jni.c
+4 Concrete Fixes:
+sip_trace_handler parameter mismatch (compile error):
+In baresip_jni.c, sip_trace_handler still has 7 parameters (ends with , void *arg), while sip_set_trace_handler(sip, sip_trace_handler) passes a 2-arg registration. Remove , void *arg and (void)arg; to match libre's 6-argument sip_trace_h typedef (verify directly against your built prebuilt/arm64-v8a/include/re/re_sip.h right after running build_baresip_android.sh).
+Android 14/15/16+ updatable root CAs (baresip_main_thread):
+Currently hardcoded to "/system/etc/security/cacerts". On Android 14+, Mainline-updated root CAs live in /apex/com.android.conscrypt/cacerts. Check that directory first with stat() and fall back to "/system/etc/security/cacerts".
+Stereo RX vs. Mono TX ring-buffer mismatch (wav_recorder_mix_rx_and_write):
+If af->ch == 2 on RX, you set g_wav_rec.channels = 2, yet tx_buf pulls mono samples sequentially—causing L/R channel distortion and 2x speed drift on TX! Always force mono downmix (or resample/skip TX mixing when af->ch != 1).
+Fake fallback telemetry (nativeGetCallStats):
+C
+char out[256] = "Opus|4.8|4.2|0.0|40.0|18.0|SRTP";
+If call_audio(call) is unavailable, it returns hardcoded fake MOS/RTT/jitter. Return "N/A|0.0|0.0|0.0|0.0|0.0|NONE" (or empty string) so the diagnostics overlay doesn't mislead users during poor network conditions.
+Also check nativeInit: baresip_main_thread calls both conf_modules() (which already reads the module ... lines from default_conf) and the explicit module_load(".", kModules[i]) loop—expect duplicate-load warnings unless you remove the module lines from default_conf or remove the duplicate loop.
+5. HIGH (Settings Toggle Silently Broken!) — verify_tls_certs vs verify_tls Key Mismatch
+Files:
+app/src/main/java/com/example/ui/MainViewModel.kt (buildCredentialsExtras): writes "verify_tls_certs" to verifyTlsCertificates.toString()
+app/src/main/java/com/example/voip/BaresipProtocolDriver.kt (register): reads credentials.extras["verify_tls"]?.toBooleanStrictOrNull() ?: true
+Impact: Toggling "Verify TLS Certificates" OFF in Settings never takes effect—verifyTls always evaluates to true!
+Fix: Change BaresipProtocolDriver.register() to read "verify_tls_certs" (or define a shared constant const val EXTRA_VERIFY_TLS = "verify_tls_certs" in ProtocolDriver.kt).
+6. HIGH (Logic Bug + Duplicated Code) — BaresipNativeBridge.kt & BaresipProtocolDriver.kt
+Bug A — Remote Hold flashes "RECONNECTING NETWORK...":
+In BaresipProtocolDriver.kt (BaresipCallSession.onNativeCallEvent):
+Kotlin
+BaresipNativeBridge.CALL_EVENT_REMOTE_HOLD -> {
+    _state.value = CallState.RECONNECTING
+}
+When the other party puts you on hold, the call screen displays a fake network-reconnecting warning. Add CallState.HOLD to ProtocolDriver.kt (or expose isRemoteHold: StateFlow<Boolean>) instead of reusing CallState.RECONNECTING.
+Bug B — Two Divergent AOR Builders:
+BaresipNativeBridge.buildAccountLine() uses sips:, srtp-mandf, outbound="<...>" (no ;lr), quoted stunserver, and audio_codecs=..., whereas BaresipProtocolDriver.buildBaresipAor() uses sip:, srtp-mand, outbound="<...;lr>", unquoted stunserver, and omits audio_codecs. Delete the duplicate in BaresipProtocolDriver and delegate directly to BaresipNativeBridge.buildAccountLine().
+Bug C — BaresipCallSession does not override setSpeaker() or setVideoEnabled():
+They fall through to empty no-op defaults in ProtocolDriver.kt, and isNativeVideoSession is hardcoded to false (so HD Video calls currently display a static blue placeholder with no remote video frames).
+7. HIGH (Security Regression) — SipDiagnosticsLogger.kt Does NOT Redact Bearer Tokens
+File: app/src/main/java/com/example/voip/SipDiagnosticsLogger.kt (sanitizeSipPayload)
+Current Code: Only DIGEST_RESPONSE_REGEX is present—Authorization: Bearer <token> and auth_pass="..." are not redacted in live code!
+Fix:
+Kotlin
+private val DIGEST_RESPONSE_REGEX = Regex("""(response\s*=\s*")[^"]+(")""", RegexOption.IGNORE_CASE)
+private val BEARER_REGEX = Regex("""(Authorization:\s*Bearer\s+)[^\s\r\n]+""", RegexOption.IGNORE_CASE)
+private val AUTH_PASS_REGEX = Regex("""(auth_pass\s*=\s*")[^"]+(")""", RegexOption.IGNORE_CASE)
+
+internal fun sanitizeSipPayload(raw: String): String {
+    var s = DIGEST_RESPONSE_REGEX.replace(raw.trim(), "$1[REDACTED]$2")
+    s = BEARER_REGEX.replace(s, "$1[REDACTED]")
+    return AUTH_PASS_REGEX.replace(s, "$1[REDACTED]$2")
+}
+8. HIGH (Android 14–16 Play Policy Risk) — VoipForegroundService.kt
+File: app/src/main/java/com/example/voip/VoipForegroundService.kt
+Problem: startForegroundWithKeepAlive() and ACTION_PUSH_WAKEUP call promoteToForeground(...), which always uses ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL—even when no call is active. Google Play policy restricts phoneCall FGS strictly to active/incoming call flows, and Android 15+ enforces strict FGS start rules.
+Fix:
+Use FOREGROUND_SERVICE_TYPE_SPECIAL_USE (or rely on FCM push notifications so no persistent idle keep-alive FGS is needed at all!) for idle registration keep-alive, and reserve phoneCall|microphone strictly for ACTION_INCOMING_CALL, ACTION_START_CALL, and ACTION_ANSWER_CALL.
+Upgrade buildIncomingCallNotification() and buildActiveCallNotification() on Android 12+ (API 31+) to NotificationCompat.CallStyle.forIncomingCall(...) / forOngoingCall(...) for native lock-screen & Bluetooth/Wear OS call controls.
+Note: ACTIVE_CALL_CHANNEL_ID is IMPORTANCE_LOW while buildActiveCallNotification sets PRIORITY_HIGH (on API 26+, the channel importance wins). Keep it IMPORTANCE_DEFAULT or LOW intentionally with CallStyle.
+9. MEDIUM — VoipNetworkDiagnostics.kt & InitialDataSeeder.kt & FeatureTierCatalog.kt
+VoipNetworkDiagnostics.kt (probeServerConnectivity): Sends Via: SIP/2.0/UDP 0.0.0.0:5060;rport;...—strict PBXs drop 0.0.0.0. Reuse SipWssDriver.resolveLocalIpv4Address(). Also probeStunBinding() calls clean.substringBefore(":") which breaks on IPv6 STUN literals.
+InitialDataSeeder.kt: First-launch seeds 3 fake non-working accounts (sip.aerosip.com, wss.aerosip.com, tls.aerosip.com) with empty passwords. Either label them clearly as "(Template — Edit)" or show a clean empty state with an "Add Your First SIP Account" CTA.
+FeatureTierCatalog.kt (call_forwarding_custom_ua): Description still says "SIP REFER forwarding", whereas unanswered forwarding uses SIP 302 Moved Temporarily.
+app/src/main/res/values/strings.xml: Still contains Google's sample AdMob IDs (ca-app-pub-3940256099942544~3347511713 / .../6300978111).
+Part 2 — High-Impact Jetpack Compose UI/UX Improvements (Exact Files & Fixes)
+1. BIGGEST VISUAL WIN — Theme.kt Leaves Material3 Containers Unset (Purple Clash!)
+File: app/src/main/java/com/example/ui/theme/Theme.kt (darkColorScheme & lightColorScheme)
+Problem: Neither color scheme defines primaryContainer, onPrimaryContainer, secondaryContainer, onSecondaryContainer, tertiaryContainer, onTertiaryContainer, error, errorContainer, outline, or outlineVariant. Every FilterChip, FilledTonalButton, Card, and Call Waiting banner falls back to default Material3 purple—clashing hard with your Cyan / Slate-Teal brand!
+Fix: Explicitly define all container & outline tokens in both darkColorScheme and lightColorScheme:
+Kotlin
+// Dark example (Cyber Neon):
+primaryContainer = Color(0xFF0E3A4A),
+onPrimaryContainer = Color(0xFFBAE6FD),
+secondaryContainer = Color(0xFF1E293B),
+onSecondaryContainer = Color(0xFFE2E8F0),
+error = Color(0xFFF87171),
+errorContainer = Color(0xFF451A1A),
+onErrorContainer = Color(0xFFFECACA),
+outline = Color(0xFF334155),
+outlineVariant = Color(0xFF1E293B)
+2. Horizontal Crowding Fix — DashboardScreen.kt (SipDeviceListItemCard) & ContactsScreen.kt (ContactListItem)
+Problem:
+In DashboardScreen.kt (SipDeviceListItemCard), one Row holds: 38dp avatar + text + 48dp default radio + Switch + 48dp Edit + 48dp Delete (~260dp consumed by controls alone!). On 360dp phones, account names & usernames get crushed to 1–2 characters.
+Same issue in ContactsScreen.kt (ContactListItem): 44dp avatar + 48dp Star + 48dp Call + 48dp Delete (~188dp before text!).
+Same accidental-tap hazard in HistoryScreen.kt (CallLogItem): 48dp Delete sits right next to 48dp Redial.
+Fix: Keep only 1–2 primary actions inline (Switch on Dashboard lines, Call on Contacts/History), and move secondary actions (Set Default, Edit, Delete, Star) into a single 48dp Icons.Default.MoreVert DropdownMenu (or inside the Edit dialog).
+3. Tiny Password Input Fix — SettingsScreen.kt (AccountWizardDialog)
+File: app/src/main/java/com/example/ui/screens/SettingsScreen.kt (AccountWizardDialog)
+Problem: Username and Password sit side-by-side in a Row inside an AlertDialog, leaving ~80dp for the password text after subtracting the 48dp eye toggle icon!
+Fix: Stack Username and Password vertically (Modifier.fillMaxWidth() each), add KeyboardOptions(keyboardType = KeyboardType.Number) on the Port field, and add key = { it.id } to items(primaryAccounts) and items(extendedAccounts) in AccountSettingsPanel (prevents Switch/delete-dialog state bleeding across rows).
+4. Overlay Touch-Interception & Lifecycle Polish — AdBannerBar.kt & AeroSipApp.kt
+AdBannerBar.kt: Wrap the AndroidView with .alpha(if (liveAdLoaded) 1f else 0f) so an unloaded transparent AdView never intercepts taps meant for the fallback "Go Pro" button.
+AeroSipApp.kt:
+In the top bar Row, add Modifier.weight(1f, fill = false) to Text("AeroSIP Softphone") so "1 Live" never gets pushed off-screen on 320–360dp devices or large font scales.
+Rename bottom tab "Soon" → "Roadmap" or "Labs" (cleaner production labeling), and bump inactive tab alpha from 0.7f to 0.85f for WCAG contrast.
+5. Dialer, Call Screen & Recordings UX
+DialerScreen.kt:
+Replace fixed KeypadButton size(76.dp) with responsive Modifier.weight(1f).aspectRatio(1f).sizeIn(maxWidth = 76.dp, maxHeight = 76.dp) so narrow phones never clip the grid.
+Add LocalHapticFeedback.current.performHapticFeedback(HapticFeedbackType.TextHandleMove) on keypad press.
+Add key = { it.id } to LazyRow items(registeredLines) and items(matchingContacts).
+Increase SipConnectionDiagnosticDialog trace box from height(100.dp) to heightIn(min = 120.dp, max = 180.dp) and add a Copy Trace button.
+CallScreen.kt:
+When call.isVideoCall && !call.isNativeVideoSession, clearly label "Audio-Only Native Session (Video Preview)" instead of "HD Video Stream Negotiated" until native Baresip video rendering is wired.
+Fix amber #F59E0B text contrast on the RECONNECTING NETWORK... badge in Light Theme (use #B45309 in light mode).
+Add a distinct On Hold banner/color and haptic feedback on Mute / Hold / Answer / End Call.
+HistoryScreen.kt:
+Call LaunchedEffect(Unit) { viewModel.loadCallRecordings() } at screen entry so the "Recordings (N)" chip displays the real count immediately instead of (0) until clicked.
+Add an "Open Dialer" CTA button on the empty state.
+ContactsScreen.kt:
+Add KeyboardOptions(imeAction = ImeAction.Next) / KeyboardType.Phone / KeyboardType.Email to the add/edit contact fields.
+PremiumCenter.kt:
+Replace hardcoded "SAVE 33%", "30-day Play billing cycle", and "365-day Play billing cycle" with "Best Value", "Billed monthly", and "Billed annually" so localized Play Store prices never contradict the badge.
+SplashScreen.kt:
+Guard .blur(24.dp) on Build.VERSION.SDK_INT >= 31 (API 24–30 ignores it and shows a hard circle edge) and reduce splash duration from 1450ms to ~700ms.
+AcdQueueScreen.kt:
+Replace green "Live Sync" badge with "PREVIEW" (consistent with ComingSoonScreen.kt!) and remove hardcoded "SLA Target 94%" / "Avg: 3m 05s".
+Consistency sweep (DrawerContent.kt, SipDiagnosticsScreen.kt, TestConsoleScreen.kt, AcdQueueScreen.kt, TelephonyRepoHubScreen.kt):
+Switch collectAsState() → collectAsStateWithLifecycle().
+Replace Color.Gray timestamps in SipDiagnosticsScreen.kt with MaterialTheme.colorScheme.onSurfaceVariant for dark-mode legibility.
+Add key = { ... } to LazyColumn items(...) in ChatsScreen.kt and TelephonyRepoHubScreen.kt.
+Quick Priority Order to Tackle Right Now
+Upgrade billingKtx (6.2.1 → 8.0.0/9.2.1) + PendingPurchasesParams (Play Store hard block).
+Guard signingConfigs in app/build.gradle.kts + update RE_TAG="v4.14.0" + fix baresip_jni.c (sip_trace_handler, Conscrypt /apex/.../cacerts, mono TX/RX recording mix, fake stats).
+Fix "verify_tls_certs" key mismatch in BaresipProtocolDriver.kt, CALL_EVENT_REMOTE_HOLD state, duplicate AOR builder, and SipDiagnosticsLogger.kt Bearer/auth_pass redaction.
+Apply the 4 biggest UI wins: Theme.kt container tokens, DashboardScreen/ContactsScreen MoreVert menu decluttering, SettingsScreen stacked Username/Password, and AdBannerBar .alpha() fix.

@@ -41,6 +41,7 @@ import com.example.voip.webrtc.WebRtcGatewayConnector
 import kotlinx.coroutines.launch
 
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -263,9 +264,9 @@ fun PbxCoreTabContent(viewModel: MainViewModel) {
 @Composable
 fun WebRtcGateTabContent() {
     val context = LocalContext.current
-    val config by WebRtcGatewayConnector.currentConfig.collectAsState()
-    val isConnected by WebRtcGatewayConnector.isConnected.collectAsState()
-    val events by WebRtcGatewayConnector.events.collectAsState()
+    val config by WebRtcGatewayConnector.currentConfig.collectAsStateWithLifecycle()
+    val isConnected by WebRtcGatewayConnector.isConnected.collectAsStateWithLifecycle()
+    val events by WebRtcGatewayConnector.events.collectAsStateWithLifecycle()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -389,7 +390,14 @@ fun WebRtcGateTabContent() {
             }
         }
 
-        items(events) { ev ->
+        items(
+            count = events.size,
+            key = { index ->
+                val ev = events[index]
+                "${ev.timestamp}_${ev.type}_$index"
+            }
+        ) { index ->
+            val ev = events[index]
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(8.dp),
@@ -413,8 +421,8 @@ fun WebRtcGateTabContent() {
 fun AiVoiceTabContent() {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val config by AiVoiceAgentEngine.config.collectAsState()
-    val metrics by AiVoiceAgentEngine.pipelineMetrics.collectAsState()
+    val config by AiVoiceAgentEngine.config.collectAsStateWithLifecycle()
+    val metrics by AiVoiceAgentEngine.pipelineMetrics.collectAsStateWithLifecycle()
 
     var showJsonDialog by remember { mutableStateOf(false) }
     var userPrompt by remember { mutableStateOf("Check SIP trunk health") }
@@ -621,7 +629,7 @@ fun AiVoiceTabContent() {
             )
         }
 
-        items(metrics) { m ->
+        items(metrics, key = { it.stageName }) { m ->
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp),
@@ -653,8 +661,8 @@ fun AiVoiceTabContent() {
 @Composable
 fun CallCenterTabContent(viewModel: MainViewModel) {
     val context = LocalContext.current
-    val vicidialStats by VicidialWallboardConnector.campaignStats.collectAsState()
-    val routingRules by VicidialWallboardConnector.openAcdRouting.collectAsState()
+    val vicidialStats by VicidialWallboardConnector.campaignStats.collectAsStateWithLifecycle()
+    val routingRules by VicidialWallboardConnector.openAcdRouting.collectAsStateWithLifecycle()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -748,7 +756,7 @@ fun CallCenterTabContent(viewModel: MainViewModel) {
             )
         }
 
-        items(routingRules) { rule ->
+        items(routingRules, key = { it.skillGroup }) { rule ->
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp),

@@ -584,7 +584,7 @@ fun PremiumPaywallBlock(viewModel: MainViewModel) {
                         Text("Monthly Pro", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(viewModel.monthlyPriceLabel, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = MaterialTheme.colorScheme.primary)
-                        Text("30-day Play billing cycle", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Billed monthly", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
 
@@ -612,7 +612,7 @@ fun PremiumPaywallBlock(viewModel: MainViewModel) {
                                     .padding(horizontal = 4.dp, vertical = 2.dp)
                             ) {
                                 Text(
-                                    text = "SAVE 33%",
+                                    text = "Best Value",
                                     fontSize = 8.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSecondary,
@@ -622,7 +622,7 @@ fun PremiumPaywallBlock(viewModel: MainViewModel) {
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(viewModel.yearlyPriceLabel, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = MaterialTheme.colorScheme.primary)
-                        Text("365-day Play billing cycle", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Billed annually", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

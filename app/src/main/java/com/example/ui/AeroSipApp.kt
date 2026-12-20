@@ -178,6 +178,7 @@ fun AeroSipApp(
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Text(
                                                 text = "AeroSIP Softphone",
+                                                modifier = Modifier.weight(1f, fill = false),
                                                 fontWeight = FontWeight.Black,
                                                 fontSize = 18.sp,
                                                 letterSpacing = (-0.4).sp,
@@ -445,7 +446,7 @@ fun AeroSipApp(
                                         )
                                         GlassyTabItem(
                                             icon = Icons.Default.AutoAwesome,
-                                            label = "Soon",
+                                            label = "Labs",
                                             isSelected = viewModel.activeTab == 3,
                                             tag = "tab_coming_soon",
                                             onClick = {
@@ -654,7 +655,7 @@ fun GlassyTabItem(
     onClick: () -> Unit
 ) {
     val activeColor = MaterialTheme.colorScheme.primary
-    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Videocam
@@ -33,8 +34,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -211,7 +216,7 @@ fun SlidingDialerSheet(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            items(registeredLines) { account ->
+                            items(registeredLines, key = { it.id }) { account ->
                                 val isSelected = selectedAccount?.id == account.id
                                 Card(
                                     modifier = Modifier
@@ -393,7 +398,7 @@ fun SlidingDialerSheet(
                             .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(matchingContacts) { contact ->
+                        items(matchingContacts, key = { it.id }) { contact ->
                             SuggestionChip(
                                 onClick = {
                                     viewModel.dialInput = contact.phone
@@ -639,13 +644,22 @@ fun KeypadButton(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
 ) {
+    val haptic = LocalHapticFeedback.current
     Surface(
         modifier = Modifier
-            .size(76.dp)
+            .size(72.dp)
             .clip(CircleShape)
             .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                },
+                onLongClick = onLongClick?.let { longAction ->
+                    {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        longAction()
+                    }
+                }
             ),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
@@ -884,12 +898,43 @@ fun SipConnectionDiagnosticDialog(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                Text(
-                    text = "Live Probe Trace:",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                val clipboardManager = LocalClipboardManager.current
+                var traceCopied by remember { mutableStateOf(false) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Live Probe Trace:",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    TextButton(
+                        onClick = {
+                            if (diagnosticLog.isNotEmpty()) {
+                                clipboardManager.setText(AnnotatedString(diagnosticLog.joinToString("\n")))
+                                traceCopied = true
+                            }
+                        },
+                        enabled = diagnosticLog.isNotEmpty(),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("copy_probe_trace_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ContentCopy,
+                            contentDescription = "Copy trace",
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (traceCopied) "Copied" else "Copy Trace",
+                            fontSize = 11.sp
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(6.dp))
 

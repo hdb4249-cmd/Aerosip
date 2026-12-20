@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 
 #include <re.h>
@@ -186,20 +187,25 @@ static void wav_recorder_stop(void) {
     pthread_mutex_unlock(&g_wav_rec.lock);
 }
 
-/* Buffer local microphone (TX) PCM into circular ring buffer for mixing on RX cadence */
+/* Buffer local microphone (TX) PCM (downmixed to mono) into circular ring buffer for mixing on RX cadence */
 static void wav_recorder_push_tx(const struct auframe *af) {
     if (!af || !af->sampv || af->sampc == 0) return;
     if (af->fmt != AUFMT_S16LE) return;
 
     const int16_t *src = (const int16_t *)af->sampv;
+    uint16_t tx_ch = (af->ch == 2) ? 2 : 1;
+    size_t frames = af->sampc / tx_ch;
     pthread_mutex_lock(&g_wav_rec.lock);
     if (g_wav_rec.active && g_wav_rec.fp) {
-        for (size_t i = 0; i < af->sampc; i++) {
+        for (size_t i = 0; i < frames; i++) {
+            int16_t sample = (tx_ch == 2)
+                ? (int16_t)(((int32_t)src[i * 2] + (int32_t)src[i * 2 + 1]) / 2)
+                : src[i];
             if (g_wav_rec.tx_avail == WAV_TX_RING_SAMPLES) {
                 g_wav_rec.tx_read_idx = (g_wav_rec.tx_read_idx + 1) % WAV_TX_RING_SAMPLES;
                 g_wav_rec.tx_avail--;
             }
-            g_wav_rec.tx_buf[g_wav_rec.tx_write_idx] = src[i];
+            g_wav_rec.tx_buf[g_wav_rec.tx_write_idx] = sample;
             g_wav_rec.tx_write_idx = (g_wav_rec.tx_write_idx + 1) % WAV_TX_RING_SAMPLES;
             g_wav_rec.tx_avail++;
         }
@@ -219,28 +225,36 @@ static void wav_recorder_mix_rx_and_write(const struct auframe *af) {
     if (g_wav_rec.active && g_wav_rec.fp) {
         if (g_wav_rec.data_bytes == 0 && af->srate >= 8000 && af->srate <= 48000) {
             g_wav_rec.sample_rate = af->srate;
-            g_wav_rec.channels = (af->ch == 2) ? 2 : 1;
+            g_wav_rec.channels = 1;
         }
-        size_t remaining = af->sampc;
-        size_t offset = 0;
-        while (remaining > 0) {
-            size_t chunk = remaining > 4096 ? 4096 : remaining;
+        uint16_t rx_ch = (af->ch == 2) ? 2 : 1;
+        size_t frames_remaining = af->sampc / rx_ch;
+        size_t frame_offset = 0;
+        while (frames_remaining > 0) {
+            size_t chunk = frames_remaining > 4096 ? 4096 : frames_remaining;
             for (size_t i = 0; i < chunk; i++) {
+                int32_t rx_mono;
+                if (rx_ch == 2) {
+                    size_t base = (frame_offset + i) * 2;
+                    rx_mono = ((int32_t)rx[base] + (int32_t)rx[base + 1]) / 2;
+                } else {
+                    rx_mono = (int32_t)rx[frame_offset + i];
+                }
                 int32_t tx_sample = 0;
                 if (g_wav_rec.tx_avail > 0) {
                     tx_sample = (int32_t)g_wav_rec.tx_buf[g_wav_rec.tx_read_idx];
                     g_wav_rec.tx_read_idx = (g_wav_rec.tx_read_idx + 1) % WAV_TX_RING_SAMPLES;
                     g_wav_rec.tx_avail--;
                 }
-                int32_t sum = (int32_t)rx[offset + i] + tx_sample;
+                int32_t sum = rx_mono + tx_sample;
                 if (sum > 32767) sum = 32767;
                 if (sum < -32768) sum = -32768;
                 mixed[i] = (int16_t)sum;
             }
             size_t written_samples = fwrite(mixed, sizeof(int16_t), chunk, g_wav_rec.fp);
             g_wav_rec.data_bytes += (uint32_t)(written_samples * sizeof(int16_t));
-            offset += chunk;
-            remaining -= chunk;
+            frame_offset += chunk;
+            frames_remaining -= chunk;
         }
     }
     pthread_mutex_unlock(&g_wav_rec.lock);
@@ -557,33 +571,25 @@ static void *baresip_main_thread(void *arg) {
 
     re_thread_async_init(4);
 
+    struct stat st_ca;
+    const char *ca_path = (stat("/apex/com.android.conscrypt/cacerts", &st_ca) == 0 && S_ISDIR(st_ca.st_mode))
+        ? "/apex/com.android.conscrypt/cacerts"
+        : "/system/etc/security/cacerts";
+
     char default_conf[1024];
     int conf_len = snprintf(
         default_conf,
         sizeof(default_conf),
         "poll_method             epoll\n"
         "sip_listen              0.0.0.0:0\n"
-        "sip_capath              /system/etc/security/cacerts\n"
+        "sip_capath              %s\n"
         "sip_verify_server       %s\n"
         "audio_player            aaudio\n"
         "audio_source            aaudio\n"
         "audio_alert             aaudio\n"
         "audio_buffer            20-160\n"
-        "audio_jitter_buffer_ms  40-160\n"
-        "module                  account.so\n"
-        "module                  contact.so\n"
-        "module                  auconv.so\n"
-        "module                  auresamp.so\n"
-        "module                  g711.so\n"
-        "module                  g722.so\n"
-        "module                  opus.so\n"
-        "module                  aaudio.so\n"
-        "module                  srtp.so\n"
-        "module                  dtls_srtp.so\n"
-        "module                  stun.so\n"
-        "module                  turn.so\n"
-        "module                  ice.so\n"
-        "module                  natpmp.so\n",
+        "audio_jitter_buffer_ms  40-160\n",
+        ca_path,
         atomic_load(&g_verify_tls) ? "yes" : "no"
     );
 
@@ -597,9 +603,9 @@ static void *baresip_main_thread(void *arg) {
 
     struct config *cfg = conf_config();
     if (cfg) {
-        /* Point OpenSSL to Android's hashed system root CA store so valid Let's Encrypt /
-         * DigiCert PBX certificates verify cleanly when verify_server = true. */
-        snprintf(cfg->sip.capath, sizeof(cfg->sip.capath), "/system/etc/security/cacerts");
+        /* Point OpenSSL to Android's Mainline Conscrypt CA store (API 34+) with legacy fallback
+         * so valid Let's Encrypt / DigiCert PBX certificates verify cleanly when verify_server = true. */
+        snprintf(cfg->sip.capath, sizeof(cfg->sip.capath), "%s", ca_path);
         cfg->sip.verify_server = atomic_load(&g_verify_tls);
         cfg->sip.verify_client = false;
     }
@@ -1008,7 +1014,7 @@ Java_com_example_voip_BaresipNativeBridge_nativeStopRecording(JNIEnv *env, jclas
 JNIEXPORT jstring JNICALL
 Java_com_example_voip_BaresipNativeBridge_nativeGetCallStats(JNIEnv *env, jclass clazz, jlong callPtr) {
     (void)clazz;
-    char out[256] = "Opus|4.8|4.2|0.0|40.0|18.0|SRTP";
+    char out[256] = "N/A|0.0|0.0|0.0|0.0|0.0|NONE";
     if (!atomic_load(&g_engine_running) || callPtr == 0L) {
         return (*env)->NewStringUTF(env, out);
     }
@@ -1019,20 +1025,24 @@ Java_com_example_voip_BaresipNativeBridge_nativeGetCallStats(JNIEnv *env, jclass
         struct audio *au = call_audio(call);
         if (au) {
             const struct aucodec *ac = audio_txcode(au);
-            const char *codec_name = (ac && ac->name) ? ac->name : "Opus";
+            const char *codec_name = (ac && ac->name) ? ac->name : "N/A";
             const struct rtcp_stats *rs = audio_rtcp_stats(au);
-            float jitter_ms = rs ? (float)(rs->rx.jit / 1000.0) : 4.2f;
-            float rtt_ms = rs ? (float)(rs->rtt / 1000.0) : 18.0f;
+            float jitter_ms = rs ? (float)(rs->rx.jit / 1000.0) : 0.0f;
+            float rtt_ms = rs ? (float)(rs->rtt / 1000.0) : 0.0f;
             float loss_pct = 0.0f;
             if (rs && rs->rx.sent > 0) {
                 loss_pct = (float)(rs->rx.lost * 100.0 / (double)rs->rx.sent);
                 if (loss_pct < 0.0f) loss_pct = 0.0f;
             }
-            float mos = 4.5f - (loss_pct * 0.1f) - (jitter_ms > 30.0f ? 0.3f : 0.0f);
-            if (mos < 1.0f) mos = 1.0f;
-            if (mos > 4.9f) mos = 4.9f;
+            float mos = rs
+                ? (4.5f - (loss_pct * 0.1f) - (jitter_ms > 30.0f ? 0.3f : 0.0f))
+                : 0.0f;
+            if (rs) {
+                if (mos < 1.0f) mos = 1.0f;
+                if (mos > 4.9f) mos = 4.9f;
+            }
             float bitrate_kbps = (float)(audio_bitrate(au) / 1000.0);
-            if (bitrate_kbps <= 0.1f) bitrate_kbps = 40.0f;
+            if (bitrate_kbps < 0.0f) bitrate_kbps = 0.0f;
 
             snprintf(
                 out, sizeof(out),

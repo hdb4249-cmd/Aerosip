@@ -38,6 +38,7 @@ import com.example.voip.test.*
 import kotlinx.coroutines.launch
 
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -51,9 +52,9 @@ fun TestConsoleScreen(
 
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val testResults by VoipTestRunner.testResults.collectAsState()
-    val isRunning by VoipTestRunner.isSuiteRunning.collectAsState()
-    val summary by VoipTestRunner.summary.collectAsState()
+    val testResults by VoipTestRunner.testResults.collectAsStateWithLifecycle()
+    val isRunning by VoipTestRunner.isSuiteRunning.collectAsStateWithLifecycle()
+    val summary by VoipTestRunner.summary.collectAsStateWithLifecycle()
 
     var selectedDomain by remember { mutableStateOf<TestDomain?>(null) }
     var expandedTestId by remember { mutableStateOf<String?>(null) }

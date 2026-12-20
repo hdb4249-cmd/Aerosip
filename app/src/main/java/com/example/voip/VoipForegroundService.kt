@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import kotlinx.coroutines.*
@@ -69,8 +70,16 @@ class VoipForegroundService : Service() {
         internal fun resolveForegroundServiceType(
             needsMicrophone: Boolean,
             hasRecordAudioPermission: Boolean,
-            sdkInt: Int = Build.VERSION.SDK_INT
+            sdkInt: Int = Build.VERSION.SDK_INT,
+            isCallFlow: Boolean = true
         ): Int {
+            if (!isCallFlow) {
+                return if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                } else {
+                    0
+                }
+            }
             var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
             if (needsMicrophone && hasRecordAudioPermission && sdkInt >= Build.VERSION_CODES.R) {
                 type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
@@ -244,7 +253,8 @@ class VoipForegroundService : Service() {
                             lastRegisteredCount.coerceAtLeast(1),
                             lastAccountName.ifBlank { "SIP Line" }
                         ),
-                        needsMicrophone = false
+                        needsMicrophone = false,
+                        isCallFlow = false
                     )
                     isKeepAliveActive = true
                 }
@@ -440,14 +450,15 @@ class VoipForegroundService : Service() {
 
     private fun startForegroundWithKeepAlive() {
         val notification = buildKeepAliveNotification(lastRegisteredCount, lastAccountName)
-        promoteToForeground(NOTIFICATION_ID_KEEPALIVE, notification)
+        promoteToForeground(NOTIFICATION_ID_KEEPALIVE, notification, needsMicrophone = false, isCallFlow = false)
         isKeepAliveActive = true
     }
 
     private fun promoteToForeground(
         id: Int,
         notification: Notification,
-        needsMicrophone: Boolean = false
+        needsMicrophone: Boolean = false,
+        isCallFlow: Boolean = true
     ) {
         val hasMicPermission = ContextCompat.checkSelfPermission(
             this,
@@ -455,7 +466,8 @@ class VoipForegroundService : Service() {
         ) == PackageManager.PERMISSION_GRANTED
         val serviceType = resolveForegroundServiceType(
             needsMicrophone = needsMicrophone,
-            hasRecordAudioPermission = hasMicPermission
+            hasRecordAudioPermission = hasMicPermission,
+            isCallFlow = isCallFlow
         )
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -464,9 +476,11 @@ class VoipForegroundService : Service() {
                 startForeground(id, notification)
             }
         } catch (_: SecurityException) {
-            // Fall back to phoneCall-only or plain notification if runtime mic/call permission is missing on API 34+
+            // Fall back to phoneCall-only (for call flows) or specialUse/plain notification if runtime permission is missing on API 34+
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !isCallFlow) {
+                    startForeground(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && isCallFlow) {
                     startForeground(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL)
                 } else {
                     startForeground(id, notification)
@@ -543,7 +557,7 @@ class VoipForegroundService : Service() {
         )
 
         val callTypeLabel = if (isVideo) "Incoming HD Video Call" else "Incoming VoIP Call"
-        return NotificationCompat.Builder(this, INCOMING_CALL_CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, INCOMING_CALL_CHANNEL_ID)
             .setContentTitle(callerName)
             .setContentText("$callTypeLabel: $callerNumber")
             .setSmallIcon(android.R.drawable.stat_sys_phone_call)
@@ -552,9 +566,21 @@ class VoipForegroundService : Service() {
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setFullScreenIntent(fullScreenPendingIntent, true)
             .setContentIntent(fullScreenPendingIntent)
-            .addAction(android.R.drawable.ic_menu_call, "Answer", answerPendingIntent)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Decline", declinePendingIntent)
-            .build()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val caller = Person.Builder()
+                .setName(callerName.ifBlank { callerNumber.ifBlank { "Incoming Caller" } })
+                .setImportant(true)
+                .build()
+            builder.setStyle(
+                NotificationCompat.CallStyle.forIncomingCall(caller, declinePendingIntent, answerPendingIntent)
+                    .setIsVideo(isVideo)
+            )
+        } else {
+            builder.addAction(android.R.drawable.ic_menu_call, "Answer", answerPendingIntent)
+            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Decline", declinePendingIntent)
+        }
+        return builder.build()
     }
 
     private fun buildActiveCallNotification(statusText: String): Notification {
@@ -578,7 +604,7 @@ class VoipForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        return NotificationCompat.Builder(this, ACTIVE_CALL_CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, ACTIVE_CALL_CHANNEL_ID)
             .setContentTitle(currentCallerName)
             .setContentText(statusText)
             .setSmallIcon(android.R.drawable.stat_sys_phone_call)
@@ -586,8 +612,20 @@ class VoipForegroundService : Service() {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setContentIntent(pendingIntent)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "End Call", endCallPendingIntent)
-            .build()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val caller = Person.Builder()
+                .setName(currentCallerName.ifBlank { currentCallerNumber.ifBlank { "Active Call" } })
+                .setImportant(true)
+                .build()
+            builder.setStyle(
+                NotificationCompat.CallStyle.forOngoingCall(caller, endCallPendingIntent)
+                    .setIsVideo(currentCallIsVideo)
+            )
+        } else {
+            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "End Call", endCallPendingIntent)
+        }
+        return builder.build()
     }
 
     private fun startPeriodicKeepAlivePing() {

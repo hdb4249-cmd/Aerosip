@@ -5,13 +5,6 @@
 # Baresip + libre JNI bridge & native callbacks (BSD-3-Clause)
 -keep class com.example.voip.BaresipNativeBridge { *; }
 
-# Moshi reflection / Kotlin codegen models
--keepclassmembers class * {
-    @com.squareup.moshi.FromJson <methods>;
-    @com.squareup.moshi.ToJson <methods>;
-}
--keep @com.squareup.moshi.JsonClass class * { *; }
-
 # Google Play Billing
 -keep class com.android.billingclient.api.** { *; }
 
