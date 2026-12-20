@@ -1005,13 +1005,18 @@ fun AccountWizardDialog(
                 onClick = {
                     if (name.isNotBlank() && username.isNotBlank() && domain.isNotBlank()) {
                         val nextIsPrimary = accountToEdit?.isPrimary ?: (primaryAccountsCount < 3)
+                        val defaultPort = when {
+                            transport.equals("TLS", ignoreCase = true) || accountType == "SIP (TLS)" -> "5061"
+                            transport.equals("WSS", ignoreCase = true) || accountType == "WSS (WebRTC/SIP-over-WS)" -> "443"
+                            else -> "5060"
+                        }
                         onSave(
                             accountToEdit?.id,
                             name,
                             username,
                             password,
                             domain,
-                            port.ifBlank { "5060" },
+                            port.ifBlank { defaultPort },
                             transport,
                             displayName,
                             nextIsPrimary,

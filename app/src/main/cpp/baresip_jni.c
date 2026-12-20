@@ -86,6 +86,7 @@ typedef struct {
     pthread_mutex_t lock;
     FILE *fp;
     bool active;
+    uintptr_t call_ptr;
     uint32_t sample_rate;
     uint16_t channels;
     uint32_t data_bytes;
@@ -100,6 +101,7 @@ static wav_recorder_state_t g_wav_rec = {
     .lock = PTHREAD_MUTEX_INITIALIZER,
     .fp = NULL,
     .active = false,
+    .call_ptr = 0,
     .sample_rate = 16000,
     .channels = 1,
     .data_bytes = 0,
@@ -145,7 +147,7 @@ static void wav_write_header(FILE *fp, uint32_t sample_rate, uint16_t channels, 
     fwrite(hdr, 1, sizeof(hdr), fp);
 }
 
-static int wav_recorder_start(const char *file_path, uint32_t sample_rate) {
+static int wav_recorder_start(const char *file_path, uint32_t sample_rate, uintptr_t call_ptr) {
     if (!file_path || file_path[0] == '\0') return EINVAL;
     pthread_mutex_lock(&g_wav_rec.lock);
     if (g_wav_rec.fp) {
@@ -156,12 +158,14 @@ static int wav_recorder_start(const char *file_path, uint32_t sample_rate) {
     g_wav_rec.fp = fopen(file_path, "wb");
     if (!g_wav_rec.fp) {
         g_wav_rec.active = false;
+        g_wav_rec.call_ptr = 0;
         pthread_mutex_unlock(&g_wav_rec.lock);
         return errno ? errno : EIO;
     }
     g_wav_rec.sample_rate = (sample_rate >= 8000 && sample_rate <= 48000) ? sample_rate : 16000;
     g_wav_rec.channels = 1;
     g_wav_rec.data_bytes = 0;
+    g_wav_rec.call_ptr = call_ptr;
     g_wav_rec.tx_read_idx = 0;
     g_wav_rec.tx_write_idx = 0;
     g_wav_rec.tx_avail = 0;
@@ -172,9 +176,9 @@ static int wav_recorder_start(const char *file_path, uint32_t sample_rate) {
     return 0;
 }
 
-static void wav_recorder_stop(void) {
-    pthread_mutex_lock(&g_wav_rec.lock);
+static void wav_recorder_stop_locked(void) {
     g_wav_rec.active = false;
+    g_wav_rec.call_ptr = 0;
     g_wav_rec.tx_read_idx = 0;
     g_wav_rec.tx_write_idx = 0;
     g_wav_rec.tx_avail = 0;
@@ -183,6 +187,20 @@ static void wav_recorder_stop(void) {
         fflush(g_wav_rec.fp);
         fclose(g_wav_rec.fp);
         g_wav_rec.fp = NULL;
+    }
+}
+
+static void wav_recorder_stop(void) {
+    pthread_mutex_lock(&g_wav_rec.lock);
+    wav_recorder_stop_locked();
+    pthread_mutex_unlock(&g_wav_rec.lock);
+}
+
+static void wav_recorder_stop_for_call(uintptr_t call_ptr) {
+    if (call_ptr == 0) return;
+    pthread_mutex_lock(&g_wav_rec.lock);
+    if (g_wav_rec.call_ptr == call_ptr) {
+        wav_recorder_stop_locked();
     }
     pthread_mutex_unlock(&g_wav_rec.lock);
 }
@@ -543,7 +561,7 @@ static void baresip_event_handler(enum bevent_ev ev, struct bevent *event, void 
                             txt ? txt : "Transfer");
             break;
         case CALL_EVENT_CLOSED:
-            wav_recorder_stop();
+            wav_recorder_stop_for_call((uintptr_t)call);
             emit_call_event(ua, call, CALL_EVENT_CLOSED,
                             call ? call_peeruri(call) : "",
                             call ? call_peername(call) : "",
@@ -1011,20 +1029,20 @@ JNIEXPORT jboolean JNICALL
 Java_com_example_voip_BaresipNativeBridge_nativeStartRecording(
     JNIEnv *env, jclass clazz, jlong callPtr, jstring jFilePath, jint sampleRate
 ) {
-    (void)clazz; (void)callPtr;
+    (void)clazz;
     if (!jFilePath) return JNI_FALSE;
     const char *path = (*env)->GetStringUTFChars(env, jFilePath, NULL);
     if (!path) return JNI_FALSE;
 
-    int rc = wav_recorder_start(path, (uint32_t)sampleRate);
+    int rc = wav_recorder_start(path, (uint32_t)sampleRate, (uintptr_t)callPtr);
     (*env)->ReleaseStringUTFChars(env, jFilePath, path);
     return (rc == 0) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL
 Java_com_example_voip_BaresipNativeBridge_nativeStopRecording(JNIEnv *env, jclass clazz, jlong callPtr) {
-    (void)env; (void)clazz; (void)callPtr;
-    wav_recorder_stop();
+    (void)env; (void)clazz;
+    wav_recorder_stop_for_call((uintptr_t)callPtr);
 }
 
 JNIEXPORT jstring JNICALL

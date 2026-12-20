@@ -922,7 +922,7 @@ fun SipConnectionDiagnosticDialog(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 val clipboardManager = LocalClipboardManager.current
-                var traceCopied by remember { mutableStateOf(false) }
+                var traceCopied by remember(selectedProtocol) { mutableStateOf(false) }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

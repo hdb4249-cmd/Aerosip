@@ -376,7 +376,7 @@ fun CallOverlayScreen(
                                 Text(
                                     text = if (call.isOnHold) "ON HOLD" else "CONNECTED",
                                     style = MaterialTheme.typography.bodyLarge,
-                                    color = if (call.isOnHold) MaterialTheme.colorScheme.tertiary else Color(0xFF15803D),
+                                    color = if (call.isOnHold) MaterialTheme.colorScheme.tertiary else emeraldAccentColor(),
                                     fontWeight = FontWeight.Bold
                                 )
                                 if (call.isRecording) {
