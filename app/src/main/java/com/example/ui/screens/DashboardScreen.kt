@@ -1195,7 +1195,7 @@ fun LiveDiagnosticsWidget(viewModel: MainViewModel) {
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         color = when {
-                            netProbe?.reachable == true -> Color(0xFF10B981)
+                            netProbe?.reachable == true -> emeraldAccentColor()
                             netProbe?.reachable == false -> MaterialTheme.colorScheme.error
                             else -> MaterialTheme.colorScheme.onSurface
                         }
@@ -1259,7 +1259,7 @@ fun LiveDiagnosticsWidget(viewModel: MainViewModel) {
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         color = when {
-                            stunProbe?.success == true -> Color(0xFF10B981)
+                            stunProbe?.success == true -> emeraldAccentColor()
                             stunProbe?.success == false -> MaterialTheme.colorScheme.error
                             else -> MaterialTheme.colorScheme.onSurface
                         }

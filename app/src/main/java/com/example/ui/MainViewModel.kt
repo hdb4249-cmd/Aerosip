@@ -78,24 +78,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         AppDatabase.getDatabase(application).let { db ->
             SipAccountRepository(db.appDao(), db.callLogDao())
         }
-
-    private var _mediaEncryption by mutableStateOf(settingsPrefs.mediaEncryption)
-    var mediaEncryption: String
-        get() = _mediaEncryption
-        set(value) {
-            val normalized = value.trim().lowercase().takeIf { it in listOf("optional", "mandatory", "off") } ?: "optional"
-            if (_mediaEncryption == normalized) return
-            _mediaEncryption = normalized
-            settingsPrefs.mediaEncryption = normalized
-            if (activeCall.state == "Idle" || activeCall.state == "Ended") {
-                val activeIds = activeDrivers.keys.toList()
-                activeIds.forEach { id ->
-                    if (accounts.value.firstOrNull { it.id == id }?.isActiveRegistration == true) {
-                        toggleAccountRegistration(id, true)
-                    }
-                }
-            }
-        }
     )
     private val repository: SipAccountRepository
         get() = repositoryFlow.value
@@ -311,6 +293,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 toggleAccountRegistration(id, true)
                             }
                         }
+                    }
+                }
+            }
+        }
+
+    private var _mediaEncryption by mutableStateOf(settingsPrefs.mediaEncryption)
+    var mediaEncryption: String
+        get() = _mediaEncryption
+        set(value) {
+            val normalized = value.trim().lowercase().takeIf { it in listOf("optional", "mandatory", "off") } ?: "optional"
+            if (_mediaEncryption == normalized) return
+            _mediaEncryption = normalized
+            settingsPrefs.mediaEncryption = normalized
+            if (activeCall.state == "Idle" || activeCall.state == "Ended") {
+                val activeIds = activeDrivers.keys.toList()
+                activeIds.forEach { id ->
+                    if (accounts.value.firstOrNull { it.id == id }?.isActiveRegistration == true) {
+                        toggleAccountRegistration(id, true)
                     }
                 }
             }

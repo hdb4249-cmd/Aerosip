@@ -283,10 +283,14 @@ class VoipForegroundService : Service() {
                     isVideo = currentCallIsVideo
                 )
                 promoteToForeground(NOTIFICATION_ID_CALL, notification)
+                if (intent.getBooleanExtra(EXTRA_IS_PUSH_TRIGGERED, false)) {
+                    CallAlertManager.startIncomingCallAlert(this)
+                }
                 startIncomingRingTimeout()
             }
 
             ACTION_START_CALL -> {
+                CallAlertManager.stopAlert()
                 cancelPushWakeupTimeout()
                 cancelIncomingRingTimeout()
                 cancelAnswerTimeout()
@@ -319,6 +323,7 @@ class VoipForegroundService : Service() {
             }
 
             ACTION_ANSWER_CALL -> {
+                CallAlertManager.stopAlert()
                 cancelIncomingRingTimeout()
                 isIncomingRinging = false
                 isCallActive = true
@@ -342,6 +347,7 @@ class VoipForegroundService : Service() {
             }
 
             ACTION_DECLINE_CALL -> {
+                CallAlertManager.stopAlert()
                 cancelIncomingRingTimeout()
                 cancelAnswerTimeout()
                 isIncomingRinging = false
@@ -351,6 +357,7 @@ class VoipForegroundService : Service() {
             }
 
             ACTION_END_CALL -> {
+                CallAlertManager.stopAlert()
                 cancelIncomingRingTimeout()
                 cancelAnswerTimeout()
                 val hadCall = isCallActive || isIncomingRinging
@@ -457,6 +464,7 @@ class VoipForegroundService : Service() {
     }
 
     private fun handleCallEnded() {
+        CallAlertManager.stopAlert()
         cancelIncomingRingTimeout()
         cancelAnswerTimeout()
         releaseWakeLock()
@@ -782,6 +790,7 @@ class VoipForegroundService : Service() {
 
     override fun onDestroy() {
         isServiceActive = false
+        CallAlertManager.stopAlert()
         stopPeriodicKeepAlivePing()
         cancelIncomingRingTimeout()
         cancelAnswerTimeout()
