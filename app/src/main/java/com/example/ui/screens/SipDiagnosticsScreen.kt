@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
@@ -25,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -107,9 +109,31 @@ fun SipDiagnosticsScreen(
                             clipboard.setPrimaryClip(ClipData.newPlainText("SIP Packet Logs", text))
                             Toast.makeText(context, "SIP Diagnostics Copied to Clipboard", Toast.LENGTH_SHORT).show()
                         },
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("sip_diagnostics_copy_button")
                     ) {
-                        Icon(imageVector = Icons.Default.Share, contentDescription = "Copy Logs")
+                        Icon(imageVector = Icons.Default.ContentCopy, contentDescription = "Copy Logs")
+                    }
+                    IconButton(
+                        onClick = {
+                            val text = SipDiagnosticsLogger.exportAsPlainText()
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "AeroSIP SIP Diagnostics")
+                                putExtra(Intent.EXTRA_TEXT, text)
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(sendIntent, "Share SIP Diagnostics"))
+                            }.onFailure {
+                                Toast.makeText(context, "No app available to share diagnostics", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("sip_diagnostics_share_button")
+                    ) {
+                        Icon(imageVector = Icons.Default.Share, contentDescription = "Share Logs")
                     }
                     IconButton(
                         onClick = {

@@ -163,10 +163,10 @@ fun AcdQueueScreen(
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = when (agent.status) {
-                                    AgentStatus.AVAILABLE -> Color(0xFF10B981)
-                                    AgentStatus.ON_CALL -> Color(0xFF3B82F6)
-                                    AgentStatus.PAUSED -> Color(0xFFF59E0B)
-                                    AgentStatus.WRAP_UP -> Color(0xFF8B5CF6)
+                                    AgentStatus.AVAILABLE -> Color(0xFF047857)
+                                    AgentStatus.ON_CALL -> Color(0xFF2563EB)
+                                    AgentStatus.PAUSED -> Color(0xFFB45309)
+                                    AgentStatus.WRAP_UP -> Color(0xFF7C3AED)
                                     AgentStatus.LOGGED_OUT -> Color(0xFF64748B)
                                 }
                             ) {
@@ -201,7 +201,7 @@ fun AcdQueueScreen(
                                     .testTag("agent_available_button"),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isAvail) Color(0xFF10B981) else MaterialTheme.colorScheme.surfaceVariant,
+                                    containerColor = if (isAvail) Color(0xFF047857) else MaterialTheme.colorScheme.surfaceVariant,
                                     contentColor = if (isAvail) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                                 ),
                                 shape = RoundedCornerShape(10.dp)
@@ -218,7 +218,7 @@ fun AcdQueueScreen(
                                     .testTag("agent_pause_button"),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isPaused) Color(0xFFF59E0B) else MaterialTheme.colorScheme.surfaceVariant,
+                                    containerColor = if (isPaused) Color(0xFFB45309) else MaterialTheme.colorScheme.surfaceVariant,
                                     contentColor = if (isPaused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                                 ),
                                 shape = RoundedCornerShape(10.dp)
@@ -446,7 +446,7 @@ fun AcdQueueScreen(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF10B981),
+                                containerColor = Color(0xFF047857),
                                 contentColor = Color.White
                             )
                         ) {

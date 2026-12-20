@@ -140,6 +140,45 @@ class BaresipDriverTest {
         )
         assertTrue(lineWithProxy.contains(";outbound=\"<sips:edge.example.com:5061;transport=tls;lr>\""))
 
+        val lineWithSchemeProxy = BaresipNativeBridge.buildAccountLine(
+            ProtocolCredentials(
+                username = "1001",
+                domain = "pbx.example.com",
+                password = "pw",
+                port = 5061,
+                transport = "TLS",
+                extras = mapOf("outbound_proxy" to "sip:edge.example.com:5061")
+            )
+        )
+        assertTrue(lineWithSchemeProxy.contains(";outbound=\"<sips:edge.example.com:5061;transport=tls;lr>\""))
+
+        val lineWithSipsSchemeProxy = BaresipNativeBridge.buildAccountLine(
+            ProtocolCredentials(
+                username = "1001",
+                domain = "pbx.example.com",
+                password = "pw",
+                port = 5061,
+                transport = "TLS",
+                extras = mapOf("outbound_proxy" to "sips:edge.example.com")
+            )
+        )
+        assertTrue(lineWithSipsSchemeProxy.contains(";outbound=\"<sips:edge.example.com;transport=tls;lr>\""))
+
+        val lineWithDefaultOutbound = BaresipNativeBridge.buildAccountLine(
+            ProtocolCredentials(
+                username = "1001",
+                domain = "pbx.example.com",
+                password = "pw",
+                port = 5060,
+                transport = "UDP"
+            )
+        )
+        assertTrue(lineWithDefaultOutbound.contains(";outbound=\"<sip:pbx.example.com:5060;transport=udp;lr>\""))
+
+        val rtpStats = BaresipNativeBridge.parseStatsPayload("pcmu|4.20|4.00|0.00|64.0|18.0|RTP")
+        assertEquals("PCMU", rtpStats.codec)
+        assertEquals("RTP", rtpStats.encryption)
+
         val emptyStats = BaresipNativeBridge.parseStatsPayload("N/A|0.0|0.0|0.0|0.0|0.0|NONE")
         assertEquals("N/A", emptyStats.codec)
         assertEquals(0.0f, emptyStats.mosRating, 0.001f)

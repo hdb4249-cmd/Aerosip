@@ -912,11 +912,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 throw IllegalArgumentException("Username and Server Domain are required.")
                             }
 
-                            val driver = activeDrivers[accountId] ?: ProtocolEngineFactory.createDriver(
+                            val existingDriver = activeDrivers[accountId]
+                            val expectedClass = ProtocolEngineFactory.expectedDriverClass(
                                 protocolType = currentVersion.accountType,
-                                transport = currentVersion.transport,
-                                context = getApplication()
+                                transport = currentVersion.transport
                             )
+                            val driver = if (existingDriver != null && existingDriver::class.java == expectedClass) {
+                                existingDriver
+                            } else {
+                                if (existingDriver != null) {
+                                    activeDrivers.remove(accountId)
+                                    try { existingDriver.unregister() } catch (_: Throwable) {}
+                                }
+                                ProtocolEngineFactory.createDriver(
+                                    protocolType = currentVersion.accountType,
+                                    transport = currentVersion.transport,
+                                    context = getApplication()
+                                )
+                            }
 
                             driver.setIncomingCallListener { session, remoteUri, callerName ->
                                 viewModelScope.launch(Dispatchers.Main) {
@@ -1403,22 +1416,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         activeCallJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                val driver = activeDrivers[activeReg.id] ?: ProtocolEngineFactory.createDriver(
+                val existingDriver = activeDrivers[activeReg.id]
+                val expectedClass = ProtocolEngineFactory.expectedDriverClass(
                     protocolType = activeReg.accountType,
-                    transport = activeReg.transport,
-                    context = getApplication()
-                ).also { newDriver ->
-                    activeDrivers[activeReg.id] = newDriver
-                    newDriver.register(
-                        ProtocolCredentials(
-                            username = activeReg.username,
-                            domain = activeReg.domain,
-                            password = activeReg.password,
-                            port = activeReg.port.toIntOrNull() ?: 5060,
-                            transport = activeReg.transport,
-                            extras = buildCredentialsExtras()
+                    transport = activeReg.transport
+                )
+                val driver = if (existingDriver != null && existingDriver::class.java == expectedClass) {
+                    existingDriver
+                } else {
+                    if (existingDriver != null) {
+                        activeDrivers.remove(activeReg.id)
+                        try { existingDriver.unregister() } catch (_: Throwable) {}
+                    }
+                    ProtocolEngineFactory.createDriver(
+                        protocolType = activeReg.accountType,
+                        transport = activeReg.transport,
+                        context = getApplication()
+                    ).also { newDriver ->
+                        activeDrivers[activeReg.id] = newDriver
+                        newDriver.register(
+                            ProtocolCredentials(
+                                username = activeReg.username,
+                                domain = activeReg.domain,
+                                password = activeReg.password,
+                                port = activeReg.port.toIntOrNull() ?: 5060,
+                                transport = activeReg.transport,
+                                extras = buildCredentialsExtras()
+                            )
                         )
-                    )
+                    }
                 }
 
                 val session = driver.placeCall(targetUri, isVideo = isVideo)

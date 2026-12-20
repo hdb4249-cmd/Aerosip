@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -192,7 +193,8 @@ fun AeroSipApp(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            val onlineGreen = Color(0xFF10B981)
+                                            val isLightSurface = MaterialTheme.colorScheme.background.luminance() > 0.5f
+                                            val onlineGreen = if (isLightSurface) Color(0xFF047857) else Color(0xFF10B981)
                                             Surface(
                                                 onClick = {
                                                     viewModel.activeTab = 4

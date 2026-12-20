@@ -27,6 +27,24 @@ object ProtocolEngineFactory {
             else -> BaresipProtocolDriver(context)
         }
     }
+
+    fun expectedDriverClass(
+        protocolType: String,
+        transport: String
+    ): Class<out ProtocolDriver> {
+        val normalizedType = protocolType.trim().uppercase()
+        val normalizedTransport = transport.trim().uppercase()
+
+        return when {
+            normalizedType.startsWith("WSS") || normalizedTransport == "WSS" || normalizedTransport == "WS" -> {
+                if (BaresipNativeBridge.nativeAvailable) BaresipProtocolDriver::class.java else SipWssDriver::class.java
+            }
+            normalizedType.startsWith("SIP") -> BaresipProtocolDriver::class.java
+            normalizedType.startsWith("IAX") -> SimulatedIax2Driver::class.java
+            normalizedType.startsWith("XMPP") -> SimulatedXmppDriver::class.java
+            else -> BaresipProtocolDriver::class.java
+        }
+    }
 }
 
 class SimulatedUdpDriver : ProtocolDriver {

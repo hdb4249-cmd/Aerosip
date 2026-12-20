@@ -1049,10 +1049,11 @@ Java_com_example_voip_BaresipNativeBridge_nativeGetCallStats(JNIEnv *env, jclass
             double rx_kbps = s ? ((double)stream_metric_get_rx_bitrate(s) / 1000.0) : 0.0;
             if (rx_kbps < 0.0) rx_kbps = 0.0;
 
+            const char *enc_label = (s && stream_is_secure(s)) ? "SRTP" : "RTP";
             snprintf(
                 out, sizeof(out),
-                "%s|%.2f|%.2f|%.2f|%.1f|%.1f|SRTP",
-                codec_name, mos, jitter_ms, loss_pct, rx_kbps, rtt_ms
+                "%s|%.2f|%.2f|%.2f|%.1f|%.1f|%s",
+                codec_name, mos, jitter_ms, loss_pct, rx_kbps, rtt_ms, enc_label
             );
         }
     }

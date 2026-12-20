@@ -198,6 +198,8 @@ fun LicenseHeroBlock(viewModel: MainViewModel) {
         }
     }
 
+    val onPrimaryColor = MaterialTheme.colorScheme.onPrimary
+
     Card(shape = RoundedCornerShape(16.dp)) {
         Column(
             modifier = Modifier
@@ -214,13 +216,13 @@ fun LicenseHeroBlock(viewModel: MainViewModel) {
                     text = if (isPremium) ent.planName.uppercase() else "FREE AD-SUPPORTED TIER",
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
-                    color = Color.White,
+                    color = onPrimaryColor,
                     letterSpacing = 1.sp
                 )
                 Icon(
                     imageVector = if (isPremium) Icons.Default.Verified else Icons.Default.LockOpen,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = onPrimaryColor,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -231,7 +233,7 @@ fun LicenseHeroBlock(viewModel: MainViewModel) {
                 text = if (isPremium) "Pro Unlocked • Ad-Free (${ent.remainingDays}d Left)" else "Up to 3 SIP Lines + Banner Ads",
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 20.sp,
-                color = Color.White
+                color = onPrimaryColor
             )
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -243,7 +245,7 @@ fun LicenseHeroBlock(viewModel: MainViewModel) {
                     "Sign in with Google and subscribe via Google Play Merchant Checkout to unlock 10 lines, HD auto-recording, unlimited probes & ad-free calling."
                 },
                 fontSize = 12.sp,
-                color = Color.White.copy(alpha = 0.92f)
+                color = onPrimaryColor.copy(alpha = 0.92f)
             )
         }
     }

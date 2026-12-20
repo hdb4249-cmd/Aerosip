@@ -93,7 +93,7 @@ fun DrawerContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF10B981))
+                            .background(Color(0xFF047857))
                             .clickable {
                                 viewModel.navigateToScreen("PremiumCenter")
                                 onCloseDrawer()

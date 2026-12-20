@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -883,6 +884,7 @@ fun AccountWizardDialog(
                             label = { Text("Line Label") },
                             placeholder = { Text("e.g. Office Line 1") },
                             modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp)
                         )
@@ -892,6 +894,7 @@ fun AccountWizardDialog(
                             onValueChange = { username = it },
                             label = { Text("Username") },
                             modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp)
                         )
@@ -901,6 +904,10 @@ fun AccountWizardDialog(
                             onValueChange = { password = it },
                             label = { Text("Password") },
                             modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Next
+                            ),
                             visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                             trailingIcon = {
                                 IconButton(
@@ -924,6 +931,7 @@ fun AccountWizardDialog(
                             label = { Text("Domain / Server Host") },
                             placeholder = { Text("e.g. sip.company.com") },
                             modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp)
                         )
@@ -933,7 +941,10 @@ fun AccountWizardDialog(
                             onValueChange = { port = it.filter { ch -> ch.isDigit() } },
                             label = { Text("Port") },
                             modifier = Modifier.fillMaxWidth(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Next
+                            ),
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp)
                         )
@@ -971,6 +982,7 @@ fun AccountWizardDialog(
                             onValueChange = { displayName = it },
                             label = { Text("Display Name (Caller ID)") },
                             modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp)
                         )
