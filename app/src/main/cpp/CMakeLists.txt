@@ -27,6 +27,9 @@ set(EXPECTED_CERT_SHA256 "" CACHE STRING "Play App Signing certificate SHA-256 (
 target_compile_options(aerosip_baresip PRIVATE
     -O2
     -fvisibility=hidden
+    -fno-ident
+    -ffunction-sections
+    -fdata-sections
 )
 
 target_compile_definitions(aerosip_baresip PRIVATE

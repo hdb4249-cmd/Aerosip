@@ -59,7 +59,8 @@ internal object BaresipCoreHost {
         userAgent: String,
         transport: String,
         verifyTls: Boolean = true,
-        excludeDriver: BaresipProtocolDriver? = null
+        excludeDriver: BaresipProtocolDriver? = null,
+        appContext: Context? = null
     ): Boolean {
         lastActiveTransport = transport
         if (!BaresipNativeBridge.isNativeLibraryLoaded) return false
@@ -82,7 +83,11 @@ internal object BaresipCoreHost {
             }
         }
         val ok = try {
-            BaresipNativeBridge.nativeInit(userAgent.ifBlank { "AeroSIP-Softphone/1.0" }, verifyTls)
+            BaresipNativeBridge.nativeInit(
+                userAgent.ifBlank { "AeroSIP-Softphone/1.0" },
+                verifyTls,
+                appContext?.applicationContext ?: appContext
+            )
         } catch (_: Throwable) {
             false
         }
@@ -466,7 +471,8 @@ class BaresipProtocolDriver(
                     uaHeader,
                     currentTransport,
                     verifyTls,
-                    excludeDriver = this@BaresipProtocolDriver
+                    excludeDriver = this@BaresipProtocolDriver,
+                    appContext = context
                 )
                 if (!started) {
                     lastErrorMessage = "Unable to initialize Baresip native SIP engine."

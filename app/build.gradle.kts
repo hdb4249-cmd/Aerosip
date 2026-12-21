@@ -40,16 +40,17 @@ android {
       .replace("\\", "").replace("\"", "")
     buildConfigField("String", "EXPECTED_PLAY_CERT_SHA256", "\"$expectedPlayCertSha256\"")
 
+    if (isReleaseTask && expectedPlayCertSha256.isEmpty()) {
+      logger.warn("WARNING: PLAY_APP_SIGNING_SHA256 is empty — APK signature integrity checks are disabled for this Release build.")
+    }
+
     if (hasPrebuiltBaresip) {
       ndk {
         abiFilters += availablePrebuiltAbis
       }
       externalNativeBuild {
         cmake {
-          arguments += listOf(
-            "-DANDROID_STL=c++_static",
-            "-DEXPECTED_CERT_SHA256=$expectedPlayCertSha256"
-          )
+          arguments += listOf("-DANDROID_STL=c++_static")
         }
       }
     }
@@ -72,6 +73,12 @@ android {
   }
 
   buildTypes {
+    val releaseExpectedPlayCertSha256 = (
+      System.getenv("PLAY_APP_SIGNING_SHA256")
+        ?: (project.findProperty("PLAY_APP_SIGNING_SHA256") as? String)
+        ?: ""
+    ).trim().lowercase().replace(":", "").replace(" ", "")
+      .replace("\\", "").replace("\"", "")
     release {
       isCrunchPngs = false
       isMinifyEnabled = true
@@ -80,9 +87,23 @@ android {
       ndk {
         debugSymbolLevel = "SYMBOL_TABLE"
       }
+      if (hasPrebuiltBaresip) {
+        externalNativeBuild {
+          cmake {
+            arguments += "-DEXPECTED_CERT_SHA256=$releaseExpectedPlayCertSha256"
+          }
+        }
+      }
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      if (hasPrebuiltBaresip) {
+        externalNativeBuild {
+          cmake {
+            arguments += "-DEXPECTED_CERT_SHA256="
+          }
+        }
+      }
       signingConfig = signingConfigs.getByName("debugConfig")
     }
   }

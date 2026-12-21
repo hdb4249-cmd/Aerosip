@@ -51,7 +51,7 @@ object BaresipNativeBridge {
     }
 
     @JvmStatic
-    external fun nativeInit(userAgent: String, verifyTls: Boolean): Boolean
+    external fun nativeInit(userAgent: String, verifyTls: Boolean, appContext: android.content.Context?): Boolean
 
     @JvmStatic
     external fun nativeSetTlsVerify(verify: Boolean)

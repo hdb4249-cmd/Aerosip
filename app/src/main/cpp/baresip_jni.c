@@ -32,8 +32,13 @@
 #include <baresip.h>
 
 #define LOG_TAG "AeroSIP-BaresipJNI"
+#ifdef NDEBUG
+#define LOGI(...) ((void)0)
+#define LOGW(...) ((void)0)
+#else
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO,  LOG_TAG, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN,  LOG_TAG, __VA_ARGS__)
+#endif
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
 /* Event codes mirrored in BaresipNativeBridge.kt */
@@ -731,7 +736,7 @@ static void clear_jni_exception(JNIEnv *env) {
     }
 }
 
-static bool verify_signing_cert_sha256(JNIEnv *env) {
+static bool verify_signing_cert_sha256(JNIEnv *env, jobject app_context) {
     const char *expected_hex = EXPECTED_CERT_SHA256;
     if (!expected_hex || expected_hex[0] == '\0') {
         return true;
@@ -743,8 +748,12 @@ static bool verify_signing_cert_sha256(JNIEnv *env) {
         return false;
     }
 
+    if (!app_context) {
+        LOGE("Application context missing for signing certificate verification");
+        return false;
+    }
+
     bool matched = false;
-    jobject app = NULL;
     jobject pm = NULL;
     jstring pkg_name = NULL;
     jobject pkg_info = NULL;
@@ -754,15 +763,7 @@ static bool verify_signing_cert_sha256(JNIEnv *env) {
     jobject md = NULL;
     jstring algo = NULL;
 
-    jclass at_cls = (*env)->FindClass(env, "android/app/ActivityThread");
-    if (!at_cls) { clear_jni_exception(env); goto done; }
-    jmethodID mid_cur_app = (*env)->GetStaticMethodID(env, at_cls, "currentApplication", "()Landroid/app/Application;");
-    if (!mid_cur_app) { clear_jni_exception(env); (*env)->DeleteLocalRef(env, at_cls); goto done; }
-    app = (*env)->CallStaticObjectMethod(env, at_cls, mid_cur_app);
-    (*env)->DeleteLocalRef(env, at_cls);
-    if (!app || (*env)->ExceptionCheck(env)) { clear_jni_exception(env); goto done; }
-
-    jclass ctx_cls = (*env)->GetObjectClass(env, app);
+    jclass ctx_cls = (*env)->GetObjectClass(env, app_context);
     jmethodID mid_get_pm = (*env)->GetMethodID(env, ctx_cls, "getPackageManager", "()Landroid/content/pm/PackageManager;");
     jmethodID mid_get_pkg = (*env)->GetMethodID(env, ctx_cls, "getPackageName", "()Ljava/lang/String;");
     if (!mid_get_pm || !mid_get_pkg) {
@@ -770,8 +771,8 @@ static bool verify_signing_cert_sha256(JNIEnv *env) {
         (*env)->DeleteLocalRef(env, ctx_cls);
         goto done;
     }
-    pm = (*env)->CallObjectMethod(env, app, mid_get_pm);
-    pkg_name = (jstring)(*env)->CallObjectMethod(env, app, mid_get_pkg);
+    pm = (*env)->CallObjectMethod(env, app_context, mid_get_pm);
+    pkg_name = (jstring)(*env)->CallObjectMethod(env, app_context, mid_get_pkg);
     (*env)->DeleteLocalRef(env, ctx_cls);
     if (!pm || !pkg_name || (*env)->ExceptionCheck(env)) { clear_jni_exception(env); goto done; }
 
@@ -870,7 +871,6 @@ done:
     if (pkg_info) (*env)->DeleteLocalRef(env, pkg_info);
     if (pkg_name) (*env)->DeleteLocalRef(env, pkg_name);
     if (pm) (*env)->DeleteLocalRef(env, pm);
-    if (app) (*env)->DeleteLocalRef(env, app);
     return matched;
 }
 
@@ -901,10 +901,10 @@ static void jni_nativeSetTlsVerify(
 }
 
 static jboolean jni_nativeInit(
-    JNIEnv *env, jclass clazz, jstring jUserAgent, jboolean jVerifyTls
+    JNIEnv *env, jclass clazz, jstring jUserAgent, jboolean jVerifyTls, jobject jAppContext
 ) {
     (void)clazz;
-    if (!verify_signing_cert_sha256(env)) {
+    if (!verify_signing_cert_sha256(env, jAppContext)) {
         LOGE("APK signing certificate mismatch; refusing native engine startup");
         return JNI_FALSE;
     }
@@ -1248,7 +1248,7 @@ static jstring jni_nativeGetCallStats(JNIEnv *env, jclass clazz, jlong callPtr) 
 }
 
 static const JNINativeMethod g_native_methods[] = {
-    { "nativeInit",           "(Ljava/lang/String;Z)Z",   (void *)jni_nativeInit },
+    { "nativeInit",           "(Ljava/lang/String;ZLandroid/content/Context;)Z",   (void *)jni_nativeInit },
     { "nativeSetTlsVerify",   "(Z)V",                     (void *)jni_nativeSetTlsVerify },
     { "nativeShutdown",       "()V",                      (void *)jni_nativeShutdown },
     { "nativeAddAccount",     "(Ljava/lang/String;)J",    (void *)jni_nativeAddAccount },

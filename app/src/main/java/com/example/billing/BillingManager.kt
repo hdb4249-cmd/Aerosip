@@ -750,7 +750,7 @@ class BillingManager(private val context: Context) : PurchasesUpdatedListener {
         val email = normalizeEmail(_googleEmail.value)
         val verifiedActive = isActive && com.example.security.AppIntegrityGuard.isGenuineBuild(context)
         _isPremium.value = verifiedActive
-        if (!verifiedActive && email.isNotBlank()) {
+        if (!isActive && email.isNotBlank()) {
             clearCachedEntitlementForEmail(email)
             _entitlement.value = SubscriptionEntitlement(email = email)
         }
